@@ -10,6 +10,28 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
+ * Serialize concurrent webhook deliveries for the same order ID using a PostgreSQL
+ * session-level advisory lock so idempotency checks see prior completed logs.
+ */
+async function withOrderLock<T>(orderId: number, fn: () => Promise<T>): Promise<T> {
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+        return await fn();
+    }
+    const { pool } = await import('@/lib/db/connection');
+    if (!pool) {
+        return await fn();
+    }
+    const lockClient = await pool.connect();
+    try {
+        await lockClient.query('SELECT pg_advisory_lock($1)', [orderId]);
+        return await fn();
+    } finally {
+        await lockClient.query('SELECT pg_advisory_unlock($1)', [orderId]).catch(() => {});
+        lockClient.release();
+    }
+}
+
+/**
  * Helper function to add dummy SKUs to the maps if in test environment
  */
 async function addDummySkusToMaps(singleSkuMap: Map<string, any>, comboSkuMap: Map<string, any>, isTestEnvironment: boolean) {
@@ -291,6 +313,7 @@ export async function POST(request: Request) {
         const orderId = payload.id;
         const status = payload.status;
 
+        return await withOrderLock(Number(orderId), async () => {
         // Handle order cancellation: restore stock
         // Note: refunded orders do NOT automatically restore stock - staff must manually QC returned items first
         if (status === 'cancelled') {
@@ -923,6 +946,7 @@ export async function POST(request: Request) {
                 : 'Single SKU order processed: Stock deducted via transactions.',
             affectedSingleSkus: Object.keys(totalDeductions).length,
             componentDeductions: singleSkuUpdates.length
+        });
         });
 
     } catch (error) {
@@ -2650,38 +2674,9 @@ async function handleOrderCancellation(orderId: number, payload: any, request?: 
                     // Determine which status has the quantity for this order
                     // Priority: nv-pending-pickup > processing > pending-consult > pending-review
                     if (nvPickupTx.length > 0 && wasInNvPickup) {
-                        // Order was in nv-pending-pickup and now cancelled
-                        // Restore in_warehouse and the status it was deducted from
-                        const nvTx = nvPickupTx[0];
-                        const details = typeof nvTx.details === 'string' ? JSON.parse(nvTx.details) : (nvTx.details || {});
-                        const deductedFromStatus = details.deductedFromStatus || 'processing';
-
-                        // Restore in_warehouse (always deducted in nv-pending-pickup)
-                        // This is already set above via shouldRestoreInWarehouse
-
-                        // Restore the status it was deducted from
-                        if (deductedFromStatus === 'processing') {
-                            const qtyDeducted = nvTx.processing_before - nvTx.processing_after;
-                            if (qtyDeducted > 0) {
-                                processingAfter = processingBefore + qtyDeducted;
-                                console.log(`🔄 Restoring ${qtyDeducted} to processing and ${totalQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup)`);
-                            }
-                        } else if (deductedFromStatus === 'pending-consult') {
-                            const qtyDeducted = nvTx.pending_consult_before - nvTx.pending_consult_after;
-                            if (qtyDeducted > 0) {
-                                pendingConsultAfter = pendingConsultBefore + qtyDeducted;
-                                console.log(`🔄 Restoring ${qtyDeducted} to pending-consult and ${totalQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup)`);
-                            }
-                        } else if (deductedFromStatus === 'pending-review') {
-                            const qtyDeducted = nvTx.pending_review_before - nvTx.pending_review_after;
-                            if (qtyDeducted > 0) {
-                                pendingReviewAfter = pendingReviewBefore + qtyDeducted;
-                                console.log(`🔄 Restoring ${qtyDeducted} to pending-review and ${totalQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup)`);
-                            }
-                        } else if (deductedFromStatus === 'none') {
-                            // Direct nv-pending-pickup - only restore in_warehouse, no status restoration
-                            console.log(`🔄 Restoring ${totalQty} to in_warehouse for ${sku} (cancelled from direct nv-pending-pickup, no status restoration)`);
-                        }
+                        // Order was already deducted from processing/pending at nv-pending-pickup.
+                        // Only restore in_warehouse here — do NOT put a cancelled order back into processing/pending.
+                        console.log(`🔄 Restoring ${totalQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup, no status restoration)`);
                     } else if (netProcessingForOrder > 0) {
                         processingAfter = Math.max(0, processingBefore - netProcessingForOrder);
                     } else if (netPendingConsultForOrder > 0) {
@@ -2814,38 +2809,9 @@ async function handleOrderCancellation(orderId: number, payload: any, request?: 
                     // Determine which status has the quantity for this order
                     // Priority: nv-pending-pickup > processing > pending-consult > pending-review
                     if (nvPickupTx.length > 0 && wasInNvPickup) {
-                        // Order was in nv-pending-pickup and now cancelled
-                        // Restore in_warehouse and the status it was deducted from
-                        const nvTx = nvPickupTx[0];
-                        const details = typeof nvTx.details === 'string' ? JSON.parse(nvTx.details) : (nvTx.details || {});
-                        const deductedFromStatus = details.deductedFromStatus || 'processing';
-
-                        // Restore in_warehouse (always deducted in nv-pending-pickup)
-                        // This is already set above via shouldRestoreInWarehouse
-
-                        // Restore the status it was deducted from
-                        if (deductedFromStatus === 'processing') {
-                            const qtyDeducted = nvTx.processing_before - nvTx.processing_after;
-                            if (qtyDeducted > 0) {
-                                processingAfter = processingBefore + qtyDeducted;
-                                console.log(`🔄 Restoring ${qtyDeducted} to processing and ${restoreQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup)`);
-                            }
-                        } else if (deductedFromStatus === 'pending-consult') {
-                            const qtyDeducted = nvTx.pending_consult_before - nvTx.pending_consult_after;
-                            if (qtyDeducted > 0) {
-                                pendingConsultAfter = pendingConsultBefore + qtyDeducted;
-                                console.log(`🔄 Restoring ${qtyDeducted} to pending-consult and ${restoreQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup)`);
-                            }
-                        } else if (deductedFromStatus === 'pending-review') {
-                            const qtyDeducted = nvTx.pending_review_before - nvTx.pending_review_after;
-                            if (qtyDeducted > 0) {
-                                pendingReviewAfter = pendingReviewBefore + qtyDeducted;
-                                console.log(`🔄 Restoring ${qtyDeducted} to pending-review and ${restoreQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup)`);
-                            }
-                        } else if (deductedFromStatus === 'none') {
-                            // Direct nv-pending-pickup - only restore in_warehouse, no status restoration
-                            console.log(`🔄 Restoring ${restoreQty} to in_warehouse for ${sku} (cancelled from direct nv-pending-pickup, no status restoration)`);
-                        }
+                        // Order was already deducted from processing/pending at nv-pending-pickup.
+                        // Only restore in_warehouse here — do NOT put a cancelled order back into processing/pending.
+                        console.log(`🔄 Restoring ${restoreQty} to in_warehouse for ${sku} (cancelled from nv-pending-pickup, no status restoration)`);
                     } else if (netProcessingForOrder > 0) {
                         processingAfter = Math.max(0, processingBefore - netProcessingForOrder);
                     } else if (netPendingConsultForOrder > 0) {
