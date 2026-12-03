@@ -4,11 +4,18 @@ import { useState, useEffect } from 'react';
 import { InventoryStock, ComboAvailability } from '@/types/inventory';
 import { Package, TrendingUp, AlertTriangle, Globe, RefreshCw, CheckCircle } from 'lucide-react';
 
+interface SingleSkuBatch {
+  batchId: string | null;
+  expiredDate: string;
+  quantity: number;
+}
+
 interface SingleSkuInfo {
   sku: string;
   name: string;
   id?: number;
   low_stock_threshold?: number | null;
+  batches?: SingleSkuBatch[];
 }
 
 interface InventoryDashboardProps {
@@ -351,6 +358,9 @@ export default function InventoryDashboard({
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Back Order
                   </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    Exp Date (Batch)
+                  </th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
@@ -431,12 +441,56 @@ export default function InventoryDashboard({
                             {hasBackOrder ? backOrder : '-'}
                           </span>
                         </td>
+                        <td className="px-6 py-4 whitespace-nowrap align-top">
+                          {sku.batches && sku.batches.length > 0 ? (
+                            <div className="space-y-1.5">
+                              {[...sku.batches]
+                                .sort((a, b) => a.expiredDate.localeCompare(b.expiredDate))
+                                .map((batch, idx) => {
+                                  const expMs = Date.parse(`${batch.expiredDate}T00:00:00`);
+                                  const todayStr = new Date().toISOString().slice(0, 10);
+                                  const todayMs = Date.parse(`${todayStr}T00:00:00`);
+                                  const daysLeft = isNaN(expMs) ? null : Math.ceil((expMs - todayMs) / (1000 * 60 * 60 * 24));
+                                  const formattedDate = isNaN(expMs)
+                                    ? batch.expiredDate
+                                    : new Date(`${batch.expiredDate}T00:00:00`).toLocaleDateString('en-MY', {
+                                        day: '2-digit',
+                                        month: 'short',
+                                        year: 'numeric',
+                                      });
+                                  const badgeStyle =
+                                    daysLeft !== null && daysLeft <= 0
+                                      ? 'bg-red-100 text-red-800 border-red-200'
+                                      : daysLeft !== null && daysLeft <= 90
+                                      ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200';
+
+                                  return (
+                                    <div
+                                      key={batch.batchId || `${batch.expiredDate}-${idx}`}
+                                      className="flex items-center gap-2 text-xs"
+                                      title={batch.batchId ? `Batch: ${batch.batchId}` : undefined}
+                                    >
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded border font-medium ${badgeStyle}`}>
+                                        {formattedDate}
+                                      </span>
+                                      <span className="font-semibold text-gray-800">
+                                        Qty: {batch.quantity}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          ) : (
+                            <span className="text-sm text-gray-400">-</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })
                 ) : (
                   <tr>
-                    <td colSpan={7} className="px-6 py-8 text-center text-gray-500 text-sm">
+                    <td colSpan={8} className="px-6 py-8 text-center text-gray-500 text-sm">
                       No single SKUs found in database. Please configure SKUs first.
                     </td>
                   </tr>

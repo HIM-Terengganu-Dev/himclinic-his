@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   calculateAllComboAvailability,
 } from '@/lib/utils/inventory';
-import { getAllSingleSkus, getAllComboSkus, getAllCurrentStock, getDummySingleSkus, getDummyComboSkus } from '@/lib/db/queries';
+import { getAllSingleSkus, getAllComboSkus, getAllCurrentStock, getActiveBatchesBySku, getDummySingleSkus, getDummyComboSkus } from '@/lib/db/queries';
 import { InventoryStock } from '@/types/inventory';
 
 // Force dynamic rendering to prevent Next.js caching
@@ -44,6 +44,7 @@ export async function GET(request: NextRequest) {
 
     // Get current stock from transactions table (source of truth)
     const currentStockMap = await getAllCurrentStock();
+    const activeBatchesMap = await getActiveBatchesBySku(currentStockMap);
     
     // Build inventory store from transactions (all 6 statuses)
     const inventoryStore: InventoryStock = {};
@@ -89,12 +90,13 @@ export async function GET(request: NextRequest) {
     // Calculate combo availability using available_for_purchase (logical: only available stock can be used for new orders)
     const comboAvailability = calculateAllComboAvailability(availableForPurchaseStock, allComboSkus);
 
-    // Return SKU list for frontend display (include low_stock_threshold for dashboard color coding)
+    // Return SKU list for frontend display (include low_stock_threshold and active batches sorted by earliest expiry)
     const singleSkuList = allSingleSkus.map((sku: any) => ({
       sku: sku.sku,
       name: sku.name,
       id: sku.woocommerce_product_id,
-      low_stock_threshold: sku.low_stock_threshold ?? null
+      low_stock_threshold: sku.low_stock_threshold ?? null,
+      batches: activeBatchesMap[sku.sku] || []
     }));
 
     return NextResponse.json({

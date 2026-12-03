@@ -1877,6 +1877,76 @@ export async function getAllCurrentStock(): Promise<Record<string, {
     return stockMap;
 }
 
+export interface SkuBatchInfo {
+    batchId: string | null;
+    expiredDate: string;
+    quantity: number;
+}
+
+/**
+ * Get active batches (with remaining quantity > 0 and expiry date) per SKU.
+ * Allocates current in-warehouse stock from newest manual_add batches backwards (FIFO),
+ * then sorts active batches by expiredDate ascending (earliest expiry first).
+ */
+export async function getActiveBatchesBySku(
+    stockMap: Record<string, { inWarehouse: number }>
+): Promise<Record<string, SkuBatchInfo[]>> {
+    const result = await query(`
+        SELECT
+            sku,
+            quantity_change,
+            details->>'batchId' AS batch_id,
+            details->>'expiredDate' AS expired_date
+        FROM "his_db".stock_transactions
+        WHERE transaction_type = 'manual_add'
+          AND quantity_change > 0
+          AND details->>'expiredDate' IS NOT NULL
+          AND TRIM(details->>'expiredDate') <> ''
+        ORDER BY sku, created_at DESC, id DESC
+    `, []);
+
+    const rowsBySku: Record<string, Array<{ batchId: string | null; expiredDate: string; qty: number }>> = {};
+    for (const row of result.rows) {
+        const exp = String(row.expired_date || '').trim();
+        if (!exp) continue;
+        if (!rowsBySku[row.sku]) {
+            rowsBySku[row.sku] = [];
+        }
+        rowsBySku[row.sku].push({
+            batchId: row.batch_id || null,
+            expiredDate: exp,
+            qty: Number(row.quantity_change) || 0,
+        });
+    }
+
+    const batchesBySku: Record<string, SkuBatchInfo[]> = {};
+    for (const [sku, rows] of Object.entries(rowsBySku)) {
+        let remaining = stockMap[sku]?.inWarehouse ?? 0;
+        if (remaining <= 0) continue;
+
+        const active: SkuBatchInfo[] = [];
+        for (const batch of rows) {
+            if (remaining <= 0) break;
+            const allocated = Math.min(batch.qty, remaining);
+            if (allocated > 0) {
+                active.push({
+                    batchId: batch.batchId,
+                    expiredDate: batch.expiredDate,
+                    quantity: allocated,
+                });
+                remaining -= allocated;
+            }
+        }
+
+        if (active.length > 0) {
+            active.sort((a, b) => a.expiredDate.localeCompare(b.expiredDate));
+            batchesBySku[sku] = active;
+        }
+    }
+
+    return batchesBySku;
+}
+
 /**
  * ========================================
  * UNRESOLVED ORDERS

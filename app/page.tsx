@@ -21,7 +21,7 @@ export default function Home() {
   const roleMenuRef = useRef<HTMLDivElement>(null);
   const [inventory, setInventory] = useState<InventoryStock>({});
   const [comboAvailability, setComboAvailability] = useState<ComboAvailability[]>([]);
-  const [singleSkuList, setSingleSkuList] = useState<Array<{ sku: string; name: string; id?: number }>>([]);
+  const [singleSkuList, setSingleSkuList] = useState<Array<{ sku: string; name: string; id?: number; low_stock_threshold?: number | null; batches?: Array<{ batchId: string | null; expiredDate: string; quantity: number }> }>>([]);
   // New fields (all 6 statuses)
   const [inWarehouseStock, setInWarehouseStock] = useState<Record<string, number>>({});
   const [availableForPurchaseStock, setAvailableForPurchaseStock] = useState<Record<string, number>>({});
