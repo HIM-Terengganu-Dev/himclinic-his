@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('Error listing stock count sessions:', error);
     return NextResponse.json(
-      { success: false, error: 'Gagal memuatkan senarai rekod Stock Count.' },
+      { success: false, error: 'Failed to load Stock Count records.' },
       { status: 500 }
     );
   }
@@ -46,14 +46,14 @@ export async function POST(req: NextRequest) {
 
     if (!isValidIsoDate(auditDate)) {
       return NextResponse.json(
-        { success: false, error: 'Tarikh audit tidak sah.' },
+        { success: false, error: 'Invalid audit date.' },
         { status: 400 }
       );
     }
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'Sekurang-kurangnya satu SKU perlu ada dalam borang Stock Count.' },
+        { success: false, error: 'At least one SKU is required in the Stock Count form.' },
         { status: 400 }
       );
     }
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
 
     if (status === 'approved' && !canApprove) {
       return NextResponse.json(
-        { success: false, error: 'Hanya Admin/Dev boleh mengesahkan (Verified & Approved) borang ini.' },
+        { success: false, error: 'Only Admin/Dev can mark this form as Verified & Approved.' },
         { status: 403 }
       );
     }
@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
         if (rawCandidate !== null && rawCandidate !== undefined && rawCandidate !== '') {
           const parsed = Number(rawCandidate);
           if (!Number.isFinite(parsed) || parsed < 0) {
-            throw new Error(`Kuantiti manual untuk ${sanitizeText(item.sku, 80)} mesti nombor 0 atau ke atas.`);
+            throw new Error(`Manual quantity for ${sanitizeText(item.sku, 80)} must be a number 0 or higher.`);
           }
           parsedRaw = parsed;
         }
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
 
     if (items.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'Sekurang-kurangnya satu SKU sah perlu ada dalam borang Stock Count.' },
+        { success: false, error: 'At least one valid SKU is required in the Stock Count form.' },
         { status: 400 }
       );
     }
@@ -171,12 +171,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, session: created });
   } catch (error: any) {
     console.error('Error creating stock count session:', error);
+    const errMsg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
     const isValidation =
-      error?.message?.includes('tandatangan') ||
-      error?.message?.includes('Kuantiti manual') ||
-      error?.message?.includes('Tiada SKU sah');
+      errMsg.includes('signature') ||
+      errMsg.includes('manual quantity') ||
+      errMsg.includes('no valid sku');
     return NextResponse.json(
-      { success: false, error: isValidation ? error.message : 'Gagal menyimpan rekod Stock Count.' },
+      { success: false, error: isValidation ? error.message : 'Failed to save Stock Count record.' },
       { status: isValidation ? 400 : 500 }
     );
   }

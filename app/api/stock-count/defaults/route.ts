@@ -21,7 +21,7 @@ export async function GET() {
   } catch (error: any) {
     console.error('Error loading stock count defaults:', error);
     return NextResponse.json(
-      { success: false, error: 'Gagal memuatkan tetapan default.' },
+      { success: false, error: 'Failed to load default settings.' },
       { status: 500 }
     );
   }
@@ -40,14 +40,14 @@ export async function PUT(req: NextRequest) {
 
     if (!['checked_by', 'verified_by', 'general'].includes(roleSlot)) {
       return NextResponse.json(
-        { success: false, error: 'Slot tetapan default tidak sah.' },
+        { success: false, error: 'Invalid default settings slot.' },
         { status: 400 }
       );
     }
 
     if (roleSlot === 'verified_by' && !canApprove) {
       return NextResponse.json(
-        { success: false, error: 'Hanya Admin/Dev boleh menyimpan default Verified & Approved By.' },
+        { success: false, error: 'Only Admin/Dev can save Verified & Approved By defaults.' },
         { status: 403 }
       );
     }
@@ -77,9 +77,10 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ success: true, defaults });
   } catch (error: any) {
     console.error('Error saving stock count default:', error);
-    const isValidation = error?.message?.includes('tandatangan');
+    const isValidation =
+      typeof error?.message === 'string' && error.message.toLowerCase().includes('signature');
     return NextResponse.json(
-      { success: false, error: isValidation ? error.message : 'Gagal menyimpan tetapan default.' },
+      { success: false, error: isValidation ? error.message : 'Failed to save default settings.' },
       { status: isValidation ? 400 : 500 }
     );
   }

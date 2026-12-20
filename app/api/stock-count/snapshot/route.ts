@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
 
     if (!isValidIsoDate(dateParam)) {
       return NextResponse.json(
-        { success: false, error: 'Tarikh tidak sah. Gunakan format YYYY-MM-DD.' },
+        { success: false, error: 'Invalid date. Please use YYYY-MM-DD format.' },
         { status: 400 }
       );
     }
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error('Error loading stock count snapshot:', error);
     return NextResponse.json(
-      { success: false, error: 'Gagal menarik data stok dari sistem.' },
+      { success: false, error: 'Failed to load stock data from the system.' },
       { status: 500 }
     );
   }

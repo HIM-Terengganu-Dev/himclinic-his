@@ -93,7 +93,7 @@ export default function SignaturePad({
     if (!canvas) return;
     const dataUrl = canvas.toDataURL('image/png');
     if (dataUrl.length > 440_000) {
-      setUploadError('Saiz gambar tandatangan terlalu besar. Sila lukis lebih ringkas.');
+      setUploadError('Signature image is too large. Please draw a simpler signature.');
       return;
     }
     setUploadError(null);
@@ -133,13 +133,13 @@ export default function SignaturePad({
     if (!file) return;
 
     if (!['image/png', 'image/jpeg', 'image/jpg'].includes(file.type)) {
-      setUploadError('Sila pilih fail gambar PNG atau JPEG sahaja.');
+      setUploadError('Please select a PNG or JPEG image file only.');
       e.target.value = '';
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      setUploadError('Saiz fail gambar melebihi had 5MB. Sila pilih gambar lebih kecil.');
+      setUploadError('Image file exceeds the 5MB limit. Please choose a smaller image.');
       e.target.value = '';
       return;
     }
@@ -163,7 +163,7 @@ export default function SignaturePad({
         ctx.drawImage(img, 0, 0, w, h);
         const dataUrl = off.toDataURL('image/png');
         if (dataUrl.length > 440_000) {
-          setUploadError('Saiz gambar terlalu besar selepas diproses. Cuba gambar lebih ringkas.');
+          setUploadError('Processed image is too large. Please try a simpler image.');
           return;
         }
         onChange(dataUrl);
@@ -171,7 +171,7 @@ export default function SignaturePad({
         setEditing(false);
       };
       img.onerror = () => {
-        setUploadError('Gagal membaca gambar tandatangan.');
+        setUploadError('Failed to read signature image.');
       };
       img.src = String(reader.result);
     };
@@ -183,10 +183,10 @@ export default function SignaturePad({
     return (
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-gray-500">Tandatangan</span>
+          <span className="text-xs font-medium text-gray-500">Signature</span>
           <span className="inline-flex items-center gap-1 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
             <Lock className="w-3 h-3" />
-            {disabledHint || 'Admin/Dev sahaja'}
+            {disabledHint || 'Admin/Dev only'}
           </span>
         </div>
         <div className="h-28 rounded-xl border border-dashed border-gray-300 bg-gray-50 flex items-center justify-center p-2">
@@ -194,11 +194,11 @@ export default function SignaturePad({
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={value}
-              alt={`Tandatangan ${label}`}
+              alt={`${label} signature`}
               className="max-h-full max-w-full object-contain"
             />
           ) : (
-            <span className="text-xs text-gray-400">Belum ditandatangani</span>
+            <span className="text-xs text-gray-400">Not signed yet</span>
           )}
         </div>
       </div>
@@ -208,7 +208,7 @@ export default function SignaturePad({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-gray-600">Tandatangan</span>
+        <span className="text-xs font-medium text-gray-600">Signature</span>
         <div className="flex items-center gap-1 bg-gray-100 p-0.5 rounded-lg">
           <button
             type="button"
@@ -223,7 +223,7 @@ export default function SignaturePad({
             }`}
           >
             <PenTool className="w-3 h-3" />
-            Lukis
+            Draw
           </button>
           <button
             type="button"
@@ -238,7 +238,7 @@ export default function SignaturePad({
             }`}
           >
             <Upload className="w-3 h-3" />
-            Muat Naik
+            Upload
           </button>
         </div>
         <input
@@ -255,7 +255,7 @@ export default function SignaturePad({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={value}
-            alt={`Tandatangan ${label}`}
+            alt={`${label} signature`}
             className="max-h-full max-w-full object-contain"
           />
           <div className="absolute top-2 right-2 flex items-center gap-1">
@@ -268,12 +268,12 @@ export default function SignaturePad({
               }}
               className="text-xs px-2 py-1 rounded-md bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium transition"
             >
-              Tukar
+              Change
             </button>
             <button
               type="button"
               onClick={clearCanvas}
-              title="Padam tandatangan"
+              title="Delete signature"
               className="p-1 rounded-md bg-red-50 hover:bg-red-100 text-red-600 transition"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -295,14 +295,14 @@ export default function SignaturePad({
             />
             {!hasUnsavedStroke && !value && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-gray-400">
-                Lukis tandatangan di sini atau klik Muat Naik
+                Draw signature here or click Upload
               </div>
             )}
             <div className="absolute bottom-2 left-4 right-4 border-b border-gray-200 pointer-events-none" />
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-gray-400">
-              Sokong tetikus, skrin sentuh, atau gambar PNG/JPG.
+              Supports mouse, touch screen, or PNG/JPG images.
             </span>
             <div className="flex items-center gap-2">
               {value && (
@@ -315,7 +315,7 @@ export default function SignaturePad({
                   className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800"
                 >
                   <Check className="w-3 h-3" />
-                  Guna
+                  Use
                 </button>
               )}
               <button
@@ -324,7 +324,7 @@ export default function SignaturePad({
                 className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600"
               >
                 <Trash2 className="w-3 h-3" />
-                Bersihkan
+                Clear
               </button>
             </div>
           </div>

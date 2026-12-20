@@ -159,15 +159,15 @@ export const MAX_SIGNATURE_DATA_URL_LENGTH = 450_000;
 export function validateSignatureDataUrl(value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value !== 'string') {
-    throw new Error('Format tandatangan tidak sah.');
+    throw new Error('Invalid signature format.');
   }
   const trimmed = value.trim();
   if (!trimmed) return null;
   if (!/^data:image\/(png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
-    throw new Error('Tandatangan mesti dalam format gambar PNG atau JPEG.');
+    throw new Error('Signature must be a PNG or JPEG image.');
   }
   if (trimmed.length > MAX_SIGNATURE_DATA_URL_LENGTH) {
-    throw new Error('Saiz gambar tandatangan terlalu besar (had maksimum ~300KB).');
+    throw new Error('Signature image is too large (max ~300KB).');
   }
   return trimmed;
 }
@@ -219,7 +219,7 @@ export function computeStockCountSummary(items: StockCountItem[]) {
 }
 
 /**
- * Build a crisp Bahasa Melayu WhatsApp summary message for sharing alongside the PDF.
+ * Build a crisp English WhatsApp summary message for sharing alongside the PDF.
  */
 export function buildWhatsAppSummaryMessage(
   session: Pick<
@@ -242,8 +242,8 @@ export function buildWhatsAppSummaryMessage(
 
   const lines: string[] = [
     `*STOCK COUNT AUDIT (${session.docNo || 'HIM-FRM-OP-003'})*`,
-    `Tarikh Audit: ${formatAuditDateDisplay(session.auditDate)}`,
-    `Lokasi: ${session.location || '-'}`,
+    `Audit Date: ${formatAuditDateDisplay(session.auditDate)}`,
+    `Location: ${session.location || '-'}`,
     `Auditor: ${session.auditorName || '-'}`,
   ];
 
@@ -254,15 +254,15 @@ export function buildWhatsAppSummaryMessage(
   lines.push(
     `Status: ${session.status === 'approved' ? 'Verified & Approved' : session.status === 'submitted' ? 'Submitted' : 'Draft'}`,
     '',
-    `*Ringkasan Kiraan:*`,
-    `• Jumlah SKU: ${stats.totalSkus}`,
-    `• Sudah dikira: ${stats.countedSkus} (Tally: ${stats.tallySkus} | Lari: ${stats.mismatchedSkus})`,
-    `• Belum dikira: ${stats.pendingSkus}`,
+    `*Count Summary:*`,
+    `• Total SKUs: ${stats.totalSkus}`,
+    `• Counted: ${stats.countedSkus} (Tally: ${stats.tallySkus} | Mismatch: ${stats.mismatchedSkus})`,
+    `• Pending: ${stats.pendingSkus}`,
     `• Remarks — Damage: ${stats.damageCount} | Missing: ${stats.missingCount} | Recounted: ${stats.recountedCount}`
   );
 
   if (mismatched.length > 0) {
-    lines.push('', `*Item Tidak Tally (${mismatched.length}):*`);
+    lines.push('', `*Mismatched Items (${mismatched.length}):*`);
     mismatched.slice(0, 15).forEach((item) => {
       const diff = roundQty((item.manualQuantity ?? 0) - item.systemQuantity);
       const diffLabel = diff > 0 ? `+${formatQty(diff)}` : `${formatQty(diff)}`;
@@ -271,21 +271,21 @@ export function buildWhatsAppSummaryMessage(
         item.manualRawCount !== null &&
         item.manualRawCount !== undefined &&
         getStripsPerSku(item.sku)
-          ? ` (${formatQty(item.manualRawCount)} strips / ${getStripsPerSku(item.sku)})`
+          ? ` (${formatQty(item.manualRawCount)} strips ÷ ${getStripsPerSku(item.sku)})`
           : '';
       const tags: string[] = [];
       if (item.remarkDamage?.trim()) tags.push(`Damage: ${item.remarkDamage.trim()}`);
       if (item.remarkMissing?.trim()) tags.push(`Missing: ${item.remarkMissing.trim()}`);
       if (item.remarkRecounted?.trim()) tags.push(`Recounted: ${item.remarkRecounted.trim()}`);
       lines.push(
-        `• ${item.skuName} (${item.sku}): Sistem ${formatQty(item.systemQuantity)} vs Manual ${formatQty(item.manualQuantity)}${stripNote} (${diffLabel})${tags.length ? ` [${tags.join(', ')}]` : ''}`
+        `• ${item.skuName} (${item.sku}): System ${formatQty(item.systemQuantity)} vs Manual ${formatQty(item.manualQuantity)}${stripNote} (${diffLabel})${tags.length ? ` [${tags.join(', ')}]` : ''}`
       );
     });
     if (mismatched.length > 15) {
-      lines.push(`...dan ${mismatched.length - 15} lagi item (rujuk PDF).`);
+      lines.push(`...and ${mismatched.length - 15} more item(s) (refer to PDF).`);
     }
   } else if (stats.countedSkus > 0) {
-    lines.push('', `Semua ${stats.countedSkus} item yang dikira *TALLY* dengan sistem.`);
+    lines.push('', `All ${stats.countedSkus} counted items *TALLY* with the system.`);
   }
 
   if (session.checkedByName || session.verifiedByName) {
@@ -294,7 +294,7 @@ export function buildWhatsAppSummaryMessage(
     if (session.verifiedByName) lines.push(`Verified & Approved By: ${session.verifiedByName}`);
   }
 
-  lines.push('', `Sila rujuk fail PDF rasmi ${session.docNo || 'HIM-FRM-OP-003'} yang dilampirkan.`);
+  lines.push('', `Please refer to the attached official ${session.docNo || 'HIM-FRM-OP-003'} PDF report.`);
   return lines.join('\n');
 }
 

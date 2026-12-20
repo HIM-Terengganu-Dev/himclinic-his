@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
     const auditDate = body.auditDate;
     if (!isValidIsoDate(auditDate)) {
       return NextResponse.json(
-        { success: false, error: 'Tarikh audit tidak sah.' },
+        { success: false, error: 'Invalid audit date.' },
         { status: 400 }
       );
     }
@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Error analyzing stock count anomalies:', error);
     return NextResponse.json(
-      { success: false, error: 'Gagal menjalankan semakan anomali sistem.' },
+      { success: false, error: 'Failed to run system anomaly check.' },
       { status: 500 }
     );
   }

@@ -310,7 +310,7 @@ async function resolveAuthoritativeItems(
   }
 
   if (resolved.length === 0) {
-    throw new Error('Tiada SKU sah ditemui untuk disimpan dalam borang Stock Count.');
+    throw new Error('No valid SKUs found to save in the Stock Count form.');
   }
 
   return resolved;

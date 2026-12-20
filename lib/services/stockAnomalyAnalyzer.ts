@@ -58,42 +58,42 @@ function buildRulesSummary(
 
   if (dupCount > 0) {
     possibleCauses.push(
-      `Terdapat ${dupCount} rekod transaksi order berganda (duplicate) — ini boleh menyebabkan baki sistem terlebih tolak atau processing melambung.`
+      `Found ${dupCount} duplicate order transaction record(s) — this can cause system stock to be over-deducted or inflate processing counts.`
     );
     recommendedChecks.push(
-      'Semak nombor order duplicate dalam Activity Log / WooCommerce dan sahkan sama ada webhook dihantar dua kali.'
+      'Check duplicate order numbers in the Activity Log / WooCommerce and verify whether the webhook fired twice.'
     );
   }
   if (failCount > 0) {
     possibleCauses.push(
-      `Terdapat ${failCount} webhook WooCommerce gagal (error) sekitar tarikh audit — stok sistem mungkin tertinggal daripada pergerakan sebenar.`
+      `Found ${failCount} failed WooCommerce webhook(s) around the audit date — system stock may be lagging behind actual movement.`
     );
     recommendedChecks.push(
-      'Buka tab Admin Access / semak log webhook gagal untuk pastikan tiada order yang terlepas tolak stok.'
+      'Open the Admin Access tab / review failed webhook logs to ensure no orders missed stock deduction.'
     );
   }
   if (stuckCount > 0) {
     possibleCauses.push(
-      `Terdapat ${stuckCount} order masih tergantung di status pending/processing lebih 3 hari — jika barang sudah dipos keluar fizikal tetapi belum rekod nv-pending-pickup, angka fizikal akan lebih rendah dari sistem.`
+      `Found ${stuckCount} order(s) stuck in pending/processing for more than 3 days — if items were physically shipped without an nv-pending-pickup record, physical counts will be lower than the system.`
     );
     recommendedChecks.push(
-      'Sahkan status penghantaran Ninja Van / WooCommerce bagi order tergantung tersebut.'
+      'Confirm Ninja Van / WooCommerce delivery status for the stuck order(s).'
     );
   }
   if (negCount > 0) {
     possibleCauses.push(
-      `Terdapat ${negCount} amaran baki negatif dalam sistem — tanda ada tolakan melebihi rekod masuk atau urutan transaksi tersilap.`
+      `Found ${negCount} negative balance warning(s) in the system — indicating deductions exceeded recorded stock-in or transactions arrived out of order.`
     );
     recommendedChecks.push(
-      'Semak tarikh stock-in (Procurement) terakhir untuk SKU terlibat dan pastikan tiada batch yang belum dimasukkan.'
+      'Check the latest stock-in (Procurement) date for the affected SKU(s) and confirm no batches are missing.'
     );
   }
   if (manualCount > 0) {
     possibleCauses.push(
-      `Terdapat ${manualCount} pelarasan manual / refund / reconciliation sekitar tarikh ${dateLabel} yang mungkin berbeza dengan kiraan rak.`
+      `Found ${manualCount} manual adjustment / refund / reconciliation record(s) around ${dateLabel} that may differ from shelf counts.`
     );
     recommendedChecks.push(
-      'Sahkan nota pelarasan manual (stock in/out/return) serta pastikan barang rosak/hilang telah diasingkan.'
+      'Verify manual adjustment notes (stock in/out/return) and confirm damaged or missing items are set aside.'
     );
   }
 
@@ -101,23 +101,23 @@ function buildRulesSummary(
     if (m.sku === 'tad20/4tab' && m.manualQuantity !== null) {
       if (!Number.isInteger(m.manualQuantity)) {
         possibleCauses.push(
-          `SKU tad20/4tab (Tadigra 20mg): jumlah kiraan manual ${m.manualQuantity} SKU (strip fizikal ganjil). Sebab 1 kotak brand baru = 4 strip (8 biji) dan 1 SKU = 2 strip (4 biji), baki .5 bermaksud ada 1 strip lebih/kurang di rak.`
+          `SKU tad20/4tab (Tadigra 20mg): manual count is ${m.manualQuantity} SKU (odd number of physical strips). Since 1 new-brand box = 4 strips (8 tabs) and 1 SKU = 2 strips (4 tabs), a .5 remainder means 1 extra or missing strip on the shelf.`
         );
         recommendedChecks.push(
-          'Kira semula kotak & strip longgar Tadigra 20mg (pastikan tiada strip tertinggal dalam kotak yang dibuka).'
+          'Recount Tadigra 20mg boxes and loose strips (check opened boxes for leftover strips).'
         );
       } else if (m.manualQuantity === m.systemQuantity * 2 || m.systemQuantity === m.manualQuantity * 2) {
         possibleCauses.push(
-          `SKU tad20/4tab (Tadigra 20mg): perbezaan tepat 2× ganda (${m.systemQuantity} vs ${m.manualQuantity}) — berkemungkinan besar bilangan strip dimasukkan dalam mod SKU Unit (belum bahagi 2).`
+          `SKU tad20/4tab (Tadigra 20mg): exact 2× difference (${m.systemQuantity} vs ${m.manualQuantity}) — strip count was likely entered in SKU Unit mode without dividing by 2.`
         );
         recommendedChecks.push(
-          'Tukar toggle baris Tadigra 20mg kepada mod "Strips (÷2)" jika staf mengira ikut bilangan strip fizikal.'
+          'Switch the Tadigra 20mg row toggle to "Strips (÷2)" mode if staff counted individual physical strips.'
         );
       }
     }
     if (m.remarkDamage?.trim() || m.remarkMissing?.trim()) {
       possibleCauses.push(
-        `SKU ${m.sku}: ada catatan Damage/Missing yang boleh menerangkan kekurangan fizikal di rak.`
+        `SKU ${m.sku}: Damage/Missing remark recorded, which may explain the physical shortfall on the shelf.`
       );
     }
   }
@@ -125,30 +125,30 @@ function buildRulesSummary(
   if (possibleCauses.length === 0) {
     if (mismatchedItems.length === 0) {
       possibleCauses.push(
-        'Tiada perbezaan kuantiti dan tiada anomali kritikal ditemui sekitar tarikh audit ini.'
+        'No quantity variance and no critical anomalies found around this audit date.'
       );
     } else {
       possibleCauses.push(
-        'Tiada ralat sistem automatik ditemui dalam julat tarikh ini — perbezaan mungkin berpunca daripada ralat kiraan fizikal, salah letak stok (unrecorded transfer/sample), atau stok masuk belum direkod.'
+        'No automated system errors found in this date range — the variance may come from a physical counting error, misplaced stock (unrecorded transfer/sample), or unrecorded stock-in.'
       );
       recommendedChecks.push(
-        'Buat kiraan semula (recount) bagi SKU yang lari dan semak stok yang mungkin berada di ruang klinikal / parcel belum dipos.'
+        'Recount the mismatched SKU(s) and check stock that may be in the clinic room or unshipped parcels.'
       );
     }
   }
 
   if (recommendedChecks.length === 0) {
     recommendedChecks.push(
-      'Teruskan proses pengesahan borang HIM-FRM-OP-003 dan simpan salinan PDF sebagai rujukan audit.'
+      'Proceed with verifying the HIM-FRM-OP-003 form and save the PDF copy for audit reference.'
     );
   }
 
   const summary =
     findings.length === 0
       ? mismatchedItems.length === 0
-        ? `Semakan automatik selesai bagi tarikh ${dateLabel}. Semua item tally dan tiada anomali sistem dikesan.`
-        : `Semakan automatik selesai bagi ${mismatchedItems.length} item tidak tally pada ${dateLabel}. Tiada ralat webhook/duplicate dikesan dalam julat ±14 hari — kemungkinan faktor operasi fizikal atau transaksi belum direkod.`
-      : `Semakan automatik mengesan ${findings.length} penemuan sistem (${highCount} tinggi, ${medCount} sederhana) bagi ${mismatchedItems.length} SKU tidak tally sekitar ${dateLabel}.`;
+        ? `Automated check complete for ${dateLabel}. All items tally and no system anomalies were detected.`
+        : `Automated check complete for ${mismatchedItems.length} mismatched item(s) on ${dateLabel}. No webhook or duplicate errors detected within ±14 days — likely a physical operation factor or unrecorded transaction.`
+      : `Automated check detected ${findings.length} system finding(s) (${highCount} high, ${medCount} medium) for ${mismatchedItems.length} mismatched SKU(s) around ${dateLabel}.`;
 
   const hasGemini = Boolean(process.env.GEMINI_API_KEY);
   const hasOpenAi = Boolean(process.env.OPENAI_API_KEY);
@@ -160,8 +160,8 @@ function buildRulesSummary(
     recommendedChecks,
     note:
       !hasGemini && !hasOpenAi
-        ? 'Ulasan AI tambahan (Gemini/OpenAI) belum aktif kerana kunci API belum ditambah dalam tetapan pelayan (.env / Vercel). Semakan pintar automatik di atas sudah pun menggunakan data sebenar pangkalan data.'
-        : 'Semua model AI luar sedang mencapai had kuota percuma atau gagal dihubungi sementara waktu — laporan di atas tetap dijana penuh oleh Semakan Pintar Automatik.',
+        ? 'External AI commentary (Gemini/OpenAI) is not active because no API key is configured on the server (.env / Vercel). The automated smart check above already uses live database data.'
+        : 'All external AI models hit their free-tier quota or were temporarily unreachable — the report above was still generated in full by Auto Smart Check.',
   };
 }
 
@@ -203,11 +203,11 @@ async function generateExternalAiNarrative(
   };
 
   const prompt = [
-    'Anda ialah pembantu audit stok klinik dalam Bahasa Melayu yang ringkas, tepat, dan praktikal.',
-    'Analisis data audit stok & penemuan ralat sistem berikut (tiada data peribadi pesakit).',
-    'Pulangkan JSON SAHAJA dengan struktur tepat:',
-    '{"summary":"1-2 ayat ringkasan jelas","possibleCauses":["punca 1","punca 2"],"recommendedChecks":["langkah semak 1","langkah semak 2"]}',
-    'Jangan reka nombor order atau fakta yang tiada dalam data. Jika punca tak pasti, nyatakan terus terang.',
+    'You are a concise, accurate, and practical clinic stock audit assistant. Write strictly in clear, everyday English.',
+    'Analyze the stock audit data and system findings below (no patient personal data is included).',
+    'Return JSON ONLY with this exact structure:',
+    '{"summary":"1-2 sentence clear summary","possibleCauses":["cause 1","cause 2"],"recommendedChecks":["check step 1","check step 2"]}',
+    'Do not fabricate order numbers or facts not present in the data. If a cause is uncertain, state that plainly.',
     `DATA:\n${JSON.stringify(payload)}`,
   ].join('\n\n');
 
@@ -288,7 +288,7 @@ async function generateExternalAiNarrative(
               ? parsed.recommendedChecks.map((s: any) => String(s))
               : [],
             note: usedFallback
-              ? `Model utama (${candidates[0]}) sedang had kuota/sibuk — jawapan ini dijana guna fallback percuma (${model}).`
+              ? `Primary model (${candidates[0]}) is rate-limited/busy — this summary was generated using free fallback (${model}).`
               : undefined,
           };
         } catch (modelErr: any) {
@@ -317,7 +317,7 @@ async function generateExternalAiNarrative(
           messages: [
             {
               role: 'system',
-              content: 'Jawab dalam Bahasa Melayu ringkas dan pulangkan JSON sahaja.',
+              content: 'Reply in concise, clear English and return JSON only.',
             },
             { role: 'user', content: prompt },
           ],
@@ -401,8 +401,8 @@ export async function analyzeStockCountAnomalies(params: {
         severity: 'high',
         category: 'duplicate_tx',
         sku: r.sku,
-        title: `Transaksi order berganda (${r.cnt}×)`,
-        description: `Order #${r.order_id} mempunyai ${r.cnt} rekod "${r.transaction_type}" untuk SKU ${r.sku}. Ini boleh ganggu baki sistem.`,
+        title: `Duplicate order transaction (${r.cnt}×)`,
+        description: `Order #${r.order_id} has ${r.cnt} "${r.transaction_type}" records for SKU ${r.sku}. This can distort system stock balances.`,
         orderId: r.order_id ? Number(r.order_id) : null,
         txId: r.first_tx_id ? Number(r.first_tx_id) : null,
         quantity: Number(r.cnt),
@@ -450,8 +450,8 @@ export async function analyzeStockCountAnomalies(params: {
         severity: 'high',
         category: 'failed_webhook',
         sku: matchedSku,
-        title: `Webhook gagal: ${r.webhook_event || 'unknown'}`,
-        description: `Order/Entity #${r.entity_id} gagal diproses (${String(r.error_message || 'tiada mesej ralat').slice(0, 140)}).`,
+        title: `Failed webhook: ${r.webhook_event || 'unknown'}`,
+        description: `Order/Entity #${r.entity_id} failed to process (${String(r.error_message || 'no error message').slice(0, 140)}).`,
         orderId: r.entity_id ? Number(r.entity_id) : null,
         timestamp: formatMyTimestamp(r.created_at),
       });
@@ -499,8 +499,8 @@ export async function analyzeStockCountAnomalies(params: {
         severity: 'medium',
         category: 'stuck_order',
         sku: r.sku,
-        title: `Order tergantung (>3 hari): #${r.order_id}`,
-        description: `Order #${r.order_id} (${r.transaction_type}) melibatkan ${r.qty} unit ${r.sku} belum ada rekod nv-pending-pickup atau cancel sehingga tarikh audit.`,
+        title: `Stuck order (>3 days): #${r.order_id}`,
+        description: `Order #${r.order_id} (${r.transaction_type}) involving ${r.qty} unit(s) of ${r.sku} has no nv-pending-pickup or cancel record as of the audit date.`,
         orderId: r.order_id ? Number(r.order_id) : null,
         quantity: Number(r.qty || 0),
         timestamp: formatMyTimestamp(r.first_at),
@@ -540,8 +540,8 @@ export async function analyzeStockCountAnomalies(params: {
         severity: 'low',
         category: 'manual_adjustment',
         sku: r.sku,
-        title: `Pelarasan: ${r.transaction_type}`,
-        description: `${r.sku}: ${r.in_warehouse_before} → ${r.in_warehouse_after} (perubahan ${r.quantity_change >= 0 ? '+' : ''}${r.quantity_change})${notes ? ` — "${notes}"` : ''}.`,
+        title: `Adjustment: ${r.transaction_type}`,
+        description: `${r.sku}: ${r.in_warehouse_before} → ${r.in_warehouse_after} (change ${r.quantity_change >= 0 ? '+' : ''}${r.quantity_change})${notes ? ` — "${notes}"` : ''}.`,
         txId: r.id,
         orderId: r.source_id ? Number(r.source_id) : null,
         quantity: Number(r.quantity_change),
@@ -573,8 +573,8 @@ export async function analyzeStockCountAnomalies(params: {
           severity: 'high',
           category: 'negative_stock',
           sku: r.sku,
-          title: `Baki negatif dikesan`,
-          description: `Pada tarikh audit, ${r.sku} mempunyai baki negatif: ${negatives.join(', ')}.`,
+          title: `Negative balance detected`,
+          description: `As of the audit date, ${r.sku} had a negative balance: ${negatives.join(', ')}.`,
           txId: r.id,
           timestamp: formatMyTimestamp(r.created_at),
         });

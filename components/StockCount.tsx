@@ -24,8 +24,10 @@ import {
   Loader2,
   X,
   Eye,
+  HelpCircle,
 } from 'lucide-react';
 import SignaturePad from '@/components/SignaturePad';
+import StockCountGuide, { getStockCountGuideStorageKey } from '@/components/StockCountGuide';
 import {
   AnomalyReport,
   ManualInputUnit,
@@ -142,13 +144,70 @@ export default function StockCount({
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [fallbackWaUrl, setFallbackWaUrl] = useState<string | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
 
   const manualInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const snapshotAbortRef = useRef<AbortController | null>(null);
+  const guideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const guideInteractedRef = useRef(false);
   const savingRef = useRef(false);
   const savingDefaultRef = useRef(false);
   const analyzingRef = useRef(false);
   const deletingRef = useRef(false);
+
+  // First-visit auto-open guide (once per browser per user account)
+  useEffect(() => {
+    guideInteractedRef.current = false;
+    let alreadySeen = false;
+    try {
+      alreadySeen =
+        window.localStorage.getItem(getStockCountGuideStorageKey(currentUserId)) === '1';
+    } catch {
+      alreadySeen = false;
+    }
+    if (alreadySeen) return;
+
+    guideTimerRef.current = setTimeout(() => {
+      if (!guideInteractedRef.current) {
+        setShowGuide(true);
+      }
+    }, 450);
+
+    return () => {
+      if (guideTimerRef.current) {
+        clearTimeout(guideTimerRef.current);
+        guideTimerRef.current = null;
+      }
+    };
+  }, [currentUserId]);
+
+  const handleOpenGuide = useCallback(() => {
+    guideInteractedRef.current = true;
+    if (guideTimerRef.current) {
+      clearTimeout(guideTimerRef.current);
+      guideTimerRef.current = null;
+    }
+    setShowGuide(true);
+  }, []);
+
+  const handleCloseGuide = useCallback(
+    (markSeen: boolean) => {
+      guideInteractedRef.current = true;
+      if (guideTimerRef.current) {
+        clearTimeout(guideTimerRef.current);
+        guideTimerRef.current = null;
+      }
+      setShowGuide(false);
+      if (markSeen) {
+        try {
+          window.localStorage.setItem(getStockCountGuideStorageKey(currentUserId), '1');
+        } catch {
+          // ignore storage errors
+        }
+      }
+    },
+    [currentUserId]
+  );
 
   const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
     setToast({ type, message });
@@ -240,7 +299,7 @@ export default function StockCount({
         const data = await res.json();
         if (controller.signal.aborted) return;
         if (!res.ok || !data.success) {
-          showToast('error', data.error || 'Gagal menarik data stok dari sistem.');
+          showToast('error', data.error || 'Failed to load stock data from the system.');
           return;
         }
 
@@ -303,12 +362,12 @@ export default function StockCount({
         setIsDirty(true);
         showToast(
           'success',
-          `Berjaya tarik ${activeMapped.length} SKU bagi tarikh ${formatAuditDateDisplay(targetDate)} (baki akhir hari).`
+          `Loaded ${activeMapped.length} SKUs for ${formatAuditDateDisplay(targetDate)} (end-of-day balance).`
         );
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
         console.error('Snapshot fetch error:', err);
-        showToast('error', 'Ralat rangkaian semasa menarik data stok.');
+        showToast('error', 'Network error while loading stock data.');
       } finally {
         if (snapshotAbortRef.current === controller) {
           setLoadingSnapshot(false);
@@ -379,7 +438,7 @@ export default function StockCount({
     if (switchingDateOnSaved) {
       if (
         !window.confirm(
-          `Anda menukar tarikh daripada rekod #${sessionId} (${formatAuditDateDisplay(sessionAuditDate)}) ke ${formatAuditDateDisplay(auditDate)}.\n\nRekod lama TIDAK akan ditimpa — perubahan ini akan dibuka sebagai Borang Baru (Draft) supaya sejarah audit kekal selamat. Teruskan?`
+          `You are changing the date from record #${sessionId} (${formatAuditDateDisplay(sessionAuditDate)}) to ${formatAuditDateDisplay(auditDate)}.\n\nThe old record will NOT be overwritten — this will open as a New Audit (Draft) so audit history stays safe. Continue?`
         )
       ) {
         return;
@@ -393,7 +452,7 @@ export default function StockCount({
     } else if (
       items.some((i) => i.manualQuantity !== null) &&
       !window.confirm(
-        `Tarik semula data stok untuk tarikh ${formatAuditDateDisplay(auditDate)}?\nKuantiti sistem akan dikemas kini ikut tarikh baru, sementara kiraan manual sedia ada akan dikekalkan jika SKU sama.`
+        `Reload stock data for ${formatAuditDateDisplay(auditDate)}?\nSystem quantities will update for the new date, while your existing manual counts will be kept for matching SKUs.`
       )
     ) {
       return;
@@ -404,7 +463,7 @@ export default function StockCount({
   const handleStartNew = async () => {
     if (
       isDirty &&
-      !window.confirm('Ada perubahan belum disimpan. Mulakan borang Stock Count baru?')
+      !window.confirm('You have unsaved changes. Start a new Stock Count audit?')
     ) {
       return;
     }
@@ -440,7 +499,7 @@ export default function StockCount({
       const res = await fetchWithRole(`/api/stock-count/sessions/${id}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || !data.success || !data.session) {
-        showToast('error', data.error || 'Gagal memuatkan rekod.');
+        showToast('error', data.error || 'Failed to load record.');
         return;
       }
       const s = data.session as StockCountSession;
@@ -464,11 +523,11 @@ export default function StockCount({
       setAiReport(s.aiAnalysis || null);
       setFallbackWaUrl(null);
       setIsDirty(false);
-      setSavedBanner(`Rekod #${s.id} (${formatAuditDateDisplay(s.auditDate)}) dimuatkan.`);
+      setSavedBanner(`Loaded record #${s.id} (${formatAuditDateDisplay(s.auditDate)}).`);
       setViewMode('form');
     } catch (err) {
       console.error('Open session error:', err);
-      showToast('error', 'Ralat memuatkan rekod audit.');
+      showToast('error', 'Error loading audit record.');
     }
   };
 
@@ -619,19 +678,19 @@ export default function StockCount({
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        showToast('error', data.error || 'Gagal menyimpan default.');
+        showToast('error', data.error || 'Failed to save default.');
         return;
       }
       const label =
         slot === 'checked_by'
-          ? 'Checked By (nama & tandatangan)'
+          ? 'Checked By (name & signature)'
           : slot === 'verified_by'
-          ? 'Verified & Approved By (nama & tandatangan)'
-          : 'Auditor & Lokasi';
-      showToast('success', `${label} berjaya disimpan sebagai default akaun anda!`);
+          ? 'Verified & Approved By (name & signature)'
+          : 'Auditor & Location';
+      showToast('success', `${label} saved as your account default!`);
     } catch (err) {
       console.error('Save default error:', err);
-      showToast('error', 'Ralat rangkaian semasa menyimpan default.');
+      showToast('error', 'Network error while saving default.');
     } finally {
       savingDefaultRef.current = false;
       setSavingDefaultSlot(null);
@@ -671,28 +730,28 @@ export default function StockCount({
   const handleSave = async (targetStatus: StockCountStatus) => {
     if (savingRef.current) return;
     if (items.length === 0) {
-      showToast('error', 'Tiada SKU dalam senarai. Tarik data stok dulu.');
+      showToast('error', 'No SKUs in the list. Load stock data first.');
       return;
     }
     if (targetStatus === 'submitted' && summary.countedSkus === 0) {
       if (
         !window.confirm(
-          'Belum ada satu pun kuantiti manual diisi. Tetap mahu Submit rekod ini?'
+          'No manual counts have been entered yet. Submit this audit anyway?'
         )
       ) {
         return;
       }
     }
     if (targetStatus === 'approved' && (!verifiedByName.trim() || !(verifiedByDate || today))) {
-      showToast('error', 'Sila isi Nama & Tarikh pada ruangan Verified & Approved By sebelum sahkan.');
+      showToast('error', 'Please fill in Name & Date under Verified & Approved By before approving.');
       return;
     }
 
-    // Protect historical record if user changed date without clicking "Tarik"
+    // Protect historical record if user changed date without clicking "Load"
     const switchingDate = Boolean(sessionId && sessionAuditDate && sessionAuditDate !== auditDate);
     if (switchingDate) {
       const proceedAsNew = window.confirm(
-        `Tarikh audit berbeza daripada rekod #${sessionId} (${formatAuditDateDisplay(sessionAuditDate)}). Simpan sebagai rekod BARU untuk ${formatAuditDateDisplay(auditDate)} supaya sejarah lama tidak ditimpa?`
+        `The audit date differs from record #${sessionId} (${formatAuditDateDisplay(sessionAuditDate)}). Save as a NEW record for ${formatAuditDateDisplay(auditDate)} so the previous record is not overwritten?`
       );
       if (!proceedAsNew) return;
     }
@@ -742,7 +801,7 @@ export default function StockCount({
       });
       const data = await res.json();
       if (!res.ok || !data.success || !data.session) {
-        showToast('error', data.error || 'Gagal menyimpan rekod Stock Count.');
+        showToast('error', data.error || 'Failed to save Stock Count record.');
         return;
       }
 
@@ -760,15 +819,15 @@ export default function StockCount({
 
       const msg =
         targetStatus === 'approved'
-          ? 'Borang Stock Count berjaya disahkan (Verified & Approved)!'
+          ? 'Stock Count verified and approved successfully!'
           : targetStatus === 'submitted'
-          ? 'Borang Stock Count berjaya dihantar & disimpan! Anda boleh terus muat turun PDF atau kongsi ke WhatsApp.'
-          : 'Draf Stock Count berjaya disimpan.';
+          ? 'Stock Count submitted & saved! You can now download the PDF or share to WhatsApp.'
+          : 'Stock Count draft saved.';
       setSavedBanner(msg);
       showToast('success', msg);
     } catch (err) {
       console.error('Save error:', err);
-      showToast('error', 'Ralat rangkaian semasa menyimpan rekod.');
+      showToast('error', 'Network error while saving record.');
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -778,7 +837,7 @@ export default function StockCount({
   const handleAnalyzeAnomalies = async () => {
     if (analyzingRef.current) return;
     if (items.length === 0) {
-      showToast('error', 'Tiada SKU untuk disemak.');
+      showToast('error', 'No SKUs to check.');
       return;
     }
     analyzingRef.current = true;
@@ -804,17 +863,17 @@ export default function StockCount({
       });
       const data = await res.json();
       if (!res.ok || !data.success || !data.report) {
-        showToast('error', data.error || 'Gagal menjalankan semakan anomali.');
+        showToast('error', data.error || 'Failed to run anomaly check.');
         return;
       }
       setAiReport(data.report as AnomalyReport);
       showToast(
         'success',
-        `Semakan selesai: ${data.report.findings.length} penemuan sistem direkodkan.`
+        `Check complete: ${data.report.findings.length} system findings recorded.`
       );
     } catch (err) {
       console.error('Analyze error:', err);
-      showToast('error', 'Ralat rangkaian semasa semakan sistem.');
+      showToast('error', 'Network error during system check.');
     } finally {
       analyzingRef.current = false;
       setAnalyzing(false);
@@ -835,11 +894,11 @@ export default function StockCount({
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      showToast('success', 'PDF rasmi HIM-FRM-OP-003 berjaya dimuat turun.');
+      showToast('success', 'Official HIM-FRM-OP-003 PDF downloaded.');
       return { blob, filename: a.download };
     } catch (err) {
       console.error('PDF generation failed:', err);
-      showToast('error', 'Gagal menjana fail PDF.');
+      showToast('error', 'Failed to generate PDF file.');
       return null;
     } finally {
       setExportingPdf(false);
@@ -869,7 +928,7 @@ export default function StockCount({
             text: summaryText,
             files: [pdfFile],
           });
-          showToast('success', 'Fail PDF & ringkasan dihantar ke menu kongsi peranti.');
+          showToast('success', 'PDF & summary sent to your device share sheet.');
           return;
         } catch (shareErr: any) {
           if (shareErr?.name === 'AbortError') return; // user cancelled share sheet
@@ -894,18 +953,18 @@ export default function StockCount({
         setFallbackWaUrl(waUrl);
         showToast(
           'info',
-          'PDF telah dimuat turun! Pelayar sekat tab WhatsApp automatik — sila klik butang "Buka WhatsApp" di bawah.'
+          'PDF downloaded! Your browser blocked the automatic WhatsApp tab — please click the "Open WhatsApp" button below.'
         );
       } else {
         setFallbackWaUrl(null);
         showToast(
           'info',
-          'PDF telah dimuat turun & WhatsApp dibuka dengan ringkasan siap — cuma lampirkan fail PDF tersebut dalam chat.'
+          'PDF downloaded & WhatsApp opened with a ready-made summary — just attach the PDF file in the chat.'
         );
       }
     } catch (err) {
       console.error('WhatsApp share failed:', err);
-      showToast('error', 'Gagal menyediakan perkongsian WhatsApp.');
+      showToast('error', 'Failed to prepare WhatsApp share.');
     } finally {
       setSharingWa(false);
     }
@@ -916,7 +975,7 @@ export default function StockCount({
       const res = await fetchWithRole(`/api/stock-count/sessions/${id}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || !data.success || !data.session) {
-        showToast('error', 'Gagal memuatkan rekod untuk eksport.');
+        showToast('error', 'Failed to load record for export.');
         return;
       }
       const s = data.session as StockCountSession;
@@ -927,7 +986,7 @@ export default function StockCount({
       }
     } catch (err) {
       console.error(err);
-      showToast('error', 'Ralat memuatkan fail rekod.');
+      showToast('error', 'Error loading record file.');
     }
   };
 
@@ -939,7 +998,7 @@ export default function StockCount({
       const res = await fetchWithRole(`/api/stock-count/sessions/${id}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        showToast('error', data.error || 'Gagal memadam rekod.');
+        showToast('error', data.error || 'Failed to delete record.');
         return;
       }
       setDeleteConfirmId(null);
@@ -950,10 +1009,10 @@ export default function StockCount({
         setSavedBanner(null);
       }
       loadHistory();
-      showToast('success', 'Rekod Stock Count telah dipadam.');
+      showToast('success', 'Stock Count record deleted.');
     } catch (err) {
       console.error(err);
-      showToast('error', 'Ralat memadam rekod.');
+      showToast('error', 'Error deleting record.');
     } finally {
       deletingRef.current = false;
       setDeleting(false);
@@ -997,12 +1056,12 @@ export default function StockCount({
               </span>
               <span className="text-xs text-gray-500">Rev {STOCK_COUNT_FORM_META.revision}</span>
               {sessionId && (
-                <span className="text-xs text-gray-500">• Rekod #{sessionId}</span>
+                <span className="text-xs text-gray-500">• Record #{sessionId}</span>
               )}
               {statusBadge(sessionStatus)}
               {isDirty && (
                 <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
-                  Belum disimpan
+                  Unsaved changes
                 </span>
               )}
             </div>
@@ -1011,23 +1070,23 @@ export default function StockCount({
             </h2>
             <p className="text-xs md:text-sm text-gray-500 flex items-center gap-1.5">
               <Info className="w-3.5 h-3.5 shrink-0 text-blue-500" />
-              Rekod audit sahaja — simpan kiraan ini <strong>tidak</strong> mengubah baki stok dalam sistem secara automatik.
+              <span>Audit record only — saving this count does <strong>NOT</strong> automatically change live system stock.</span>
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-gray-100 p-1">
+            <div data-tour="view-toggle" className="inline-flex rounded-xl bg-gray-100 p-1 max-w-full">
               <button
                 type="button"
                 onClick={() => setViewMode('form')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
                   viewMode === 'form'
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
                 <ClipboardCheck className="w-4 h-4" />
-                Borang Audit
+                Audit Form
               </button>
               <button
                 type="button"
@@ -1035,23 +1094,33 @@ export default function StockCount({
                   setViewMode('history');
                   loadHistory();
                 }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
                   viewMode === 'history'
                     ? 'bg-white text-gray-900 shadow-sm'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
                 <History className="w-4 h-4" />
-                Sejarah ({historyList.length})
+                History ({historyList.length})
               </button>
             </div>
             <button
               type="button"
+              data-tour="new-audit-btn"
               onClick={handleStartNew}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-sm font-semibold text-gray-700 transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-sm font-semibold text-gray-700 whitespace-nowrap transition"
             >
               <FilePlus2 className="w-4 h-4" />
-              Borang Baru
+              New Audit
+            </button>
+            <button
+              type="button"
+              data-tour="guide-button"
+              onClick={handleOpenGuide}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-sm font-semibold text-indigo-700 whitespace-nowrap transition"
+            >
+              <HelpCircle className="w-4 h-4" />
+              Guide
             </button>
           </div>
         </div>
@@ -1059,11 +1128,11 @@ export default function StockCount({
 
       {viewMode === 'history' ? (
         /* History List View */
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+        <div data-tour="history-panel" className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-gray-900">Sejarah Rekod Stock Count</h3>
-              <p className="text-xs text-gray-500">Buka semula, muat turun PDF HIM-FRM-OP-003, atau kongsi ke WhatsApp.</p>
+              <h3 className="text-base font-bold text-gray-900">Stock Count History</h3>
+              <p className="text-xs text-gray-500">Reopen a record, download the HIM-FRM-OP-003 PDF, or share to WhatsApp.</p>
             </div>
             <button
               type="button"
@@ -1071,35 +1140,35 @@ export default function StockCount({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-700"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingHistory ? 'animate-spin' : ''}`} />
-              Muat Semula
+              Refresh
             </button>
           </div>
 
           {loadingHistory ? (
             <div className="p-12 text-center text-gray-500 text-sm">
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-600" />
-              Memuatkan sejarah rekod...
+              Loading history...
             </div>
           ) : historyList.length === 0 ? (
             <div className="p-12 text-center text-gray-500 text-sm">
-              Belum ada rekod Stock Count disimpan lagi.
+              No Stock Count records saved yet.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
                 <thead className="bg-gray-50 text-xs font-semibold text-gray-600 uppercase tracking-wider">
                   <tr>
-                    <th className="px-4 py-3 text-left">ID / Tarikh Audit</th>
-                    <th className="px-4 py-3 text-left">Lokasi / Auditor</th>
+                    <th className="px-4 py-3 text-left">ID / Audit Date</th>
+                    <th className="px-4 py-3 text-left">Location / Auditor</th>
                     <th className="px-4 py-3 text-center">Status</th>
-                    <th className="px-4 py-3 text-center">Dikira / SKU</th>
-                    <th className="px-4 py-3 text-center">Tidak Tally</th>
-                    <th className="px-4 py-3 text-left">Penyemak / Pelulus</th>
-                    <th className="px-4 py-3 text-right">Tindakan</th>
+                    <th className="px-4 py-3 text-center">Counted / SKU</th>
+                    <th className="px-4 py-3 text-center">Mismatch</th>
+                    <th className="px-4 py-3 text-left">Checked / Verified</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {historyList.map((rec) => (
+                  {historyList.map((rec, recIdx) => (
                     <tr key={rec.id} className={rec.mismatchedSkus > 0 ? 'bg-red-50/40 hover:bg-red-50/70' : 'hover:bg-gray-50'}>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="font-semibold text-gray-900">
@@ -1118,7 +1187,7 @@ export default function StockCount({
                       <td className="px-4 py-3 text-center">
                         {rec.mismatchedSkus > 0 ? (
                           <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700">
-                            {rec.mismatchedSkus} lari
+                            {rec.mismatchedSkus} off
                           </span>
                         ) : rec.countedSkus > 0 ? (
                           <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">
@@ -1132,7 +1201,10 @@ export default function StockCount({
                         <div>Checked: {rec.checkedByName || '-'}</div>
                         <div>Verified: {rec.verifiedByName || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td
+                        data-tour={recIdx === 0 ? 'history-actions' : undefined}
+                        className="px-4 py-3 text-right whitespace-nowrap"
+                      >
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -1140,12 +1212,12 @@ export default function StockCount({
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            Buka
+                            Open
                           </button>
                           <button
                             type="button"
                             onClick={() => handleHistoryAction(rec.id, 'pdf')}
-                            title="Muat turun PDF"
+                            title="Download PDF"
                             className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1153,7 +1225,7 @@ export default function StockCount({
                           <button
                             type="button"
                             onClick={() => handleHistoryAction(rec.id, 'wa')}
-                            title="Kongsi ke WhatsApp"
+                            title="Share to WhatsApp"
                             className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
                           >
                             <Share2 className="w-3.5 h-3.5" />
@@ -1162,7 +1234,7 @@ export default function StockCount({
                             <button
                               type="button"
                               onClick={() => setDeleteConfirmId(rec.id)}
-                              title="Padam rekod"
+                              title="Delete record"
                               className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1180,9 +1252,9 @@ export default function StockCount({
           {deleteConfirmId !== null && (
             <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
               <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
-                <h4 className="font-bold text-gray-900">Padam Rekod Audit #{deleteConfirmId}?</h4>
+                <h4 className="font-bold text-gray-900">Delete Audit Record #{deleteConfirmId}?</h4>
                 <p className="text-sm text-gray-600">
-                  Tindakan ini akan memadam rekod kiraan Stock Count tersebut secara kekal (stok sistem tidak terjejas).
+                  This will permanently delete this Stock Count audit record (live system stock is not affected).
                 </p>
                 <div className="flex justify-end gap-2">
                   <button
@@ -1191,7 +1263,7 @@ export default function StockCount({
                     onClick={() => setDeleteConfirmId(null)}
                     className="px-4 py-2 rounded-xl border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                   >
-                    Batal
+                    Cancel
                   </button>
                   <button
                     type="button"
@@ -1199,7 +1271,7 @@ export default function StockCount({
                     onClick={() => handleDeleteSession(deleteConfirmId)}
                     className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-sm font-semibold text-white disabled:opacity-50"
                   >
-                    {deleting ? 'Memadam...' : 'Ya, Padam'}
+                    {deleting ? 'Deleting...' : 'Yes, Delete'}
                   </button>
                 </div>
               </div>
@@ -1214,20 +1286,20 @@ export default function StockCount({
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center gap-2.5 text-sm text-emerald-900">
               <Lock className="w-4 h-4 shrink-0 text-emerald-700" />
               <span>
-                Rekod ini sudah disahkan (<strong>Verified &amp; Approved</strong>). Staf hanya boleh lihat, muat turun PDF, atau kongsi ke WhatsApp. Hubungi Admin jika perlu pindaan.
+                This record has been <strong>Verified &amp; Approved</strong>. Staff can only view, download PDF, or share to WhatsApp. Contact an Admin if changes are needed.
               </span>
             </div>
           )}
 
           {/* Post-save banner with prominent Download PDF & Share WhatsApp actions */}
           {savedBanner && (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div data-tour="saved-banner" className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
               <div className="flex items-start gap-2.5 text-sm text-emerald-900">
                 <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600 mt-0.5" />
                 <div>
                   <div className="font-semibold">{savedBanner}</div>
                   <div className="text-xs text-emerald-700">
-                    Fail PDF mengikut format tepat <strong>{STOCK_COUNT_FORM_META.docNo}</strong> sedia dimuat turun atau dikongsi.
+                    PDF formatted strictly as <strong>{STOCK_COUNT_FORM_META.docNo}</strong> is ready to download or share.
                   </div>
                 </div>
               </div>
@@ -1248,7 +1320,7 @@ export default function StockCount({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition disabled:opacity-60"
                 >
                   {sharingWa ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
-                  Share WhatsApp
+                  Share to WhatsApp
                 </button>
               </div>
             </div>
@@ -1257,7 +1329,7 @@ export default function StockCount({
           {/* Fallback clickable WhatsApp link if browser blocked automatic popup */}
           {fallbackWaUrl && (
             <div className="rounded-xl border border-green-300 bg-green-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm text-green-900">
-              <span>PDF sudah dimuat turun. Klik butang di sebelah untuk buka WhatsApp dengan ringkasan siap:</span>
+              <span>PDF downloaded. Click the button beside to open WhatsApp with the ready-made summary:</span>
               <div className="flex items-center gap-2">
                 <a
                   href={fallbackWaUrl}
@@ -1267,7 +1339,7 @@ export default function StockCount({
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-semibold"
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  Buka WhatsApp
+                  Open WhatsApp
                 </a>
                 <button
                   type="button"
@@ -1284,10 +1356,10 @@ export default function StockCount({
           <div className="bg-white rounded-2xl border border-gray-200 p-5 md:p-6 shadow-sm space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Custom Date */}
-              <div className="space-y-1.5">
+              <div data-tour="audit-date-group" className="space-y-1.5 md:col-span-2 lg:col-span-1">
                 <label className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                  Tarikh Audit (Custom Date)
+                  Audit Date (Custom Date)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -1308,103 +1380,111 @@ export default function StockCount({
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0 disabled:opacity-60 transition"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingSnapshot ? 'animate-spin' : ''}`} />
-                    Tarik
+                    Load
                   </button>
                 </div>
                 <p className="text-[11px] text-gray-500">
-                  Baki fizikal gudang (<code>in_warehouse</code>) akhir hari 23:59:59 GMT+8.
+                  Physical warehouse balance (<code>in_warehouse</code>) as of end-of-day 23:59:59 GMT+8.
                 </p>
               </div>
 
-              {/* Auditor Name */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700">Auditor Name</label>
-                <input
-                  type="text"
-                  maxLength={255}
-                  value={auditorName}
-                  disabled={isLockedForUser}
-                  onChange={(e) => {
-                    setAuditorName(e.target.value);
-                    setIsDirty(true);
-                    setSavedBanner(null);
-                  }}
-                  placeholder="Contoh: Ahmad Danial"
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
-                />
-              </div>
-
-              {/* Location */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-gray-700">Location</label>
-                  <button
-                    type="button"
-                    disabled={savingDefaultSlot === 'general' || isLockedForUser}
-                    onClick={() => handleSaveDefault('general')}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800 disabled:opacity-50"
-                  >
-                    <BookmarkCheck className="w-3 h-3" />
-                    {savingDefaultSlot === 'general' ? 'Menyimpan...' : 'Simpan Default'}
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  maxLength={255}
-                  value={location}
-                  disabled={isLockedForUser}
-                  onChange={(e) => {
-                    setLocation(e.target.value);
-                    setIsDirty(true);
-                    setSavedBanner(null);
-                  }}
-                  placeholder="Contoh: HQ Store / TTDI / Bangi"
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
-                />
-              </div>
-
-              {/* Copy No. */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700">Copy No. (Pilihan)</label>
-                <input
-                  type="text"
-                  maxLength={100}
-                  value={copyNo}
-                  disabled={isLockedForUser}
-                  onChange={(e) => {
-                    setCopyNo(e.target.value);
-                    setIsDirty(true);
-                    setSavedBanner(null);
-                  }}
-                  placeholder="Contoh: 01"
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
-                />
-                <label className="inline-flex items-center gap-2 text-[11px] text-gray-600 cursor-pointer pt-0.5">
+              <div
+                data-tour="metadata-fields"
+                className="md:col-span-2 lg:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4"
+              >
+                {/* Auditor Name */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-gray-700">Auditor Name</label>
                   <input
-                    type="checkbox"
-                    checked={includeHidden}
+                    type="text"
+                    maxLength={255}
+                    value={auditorName}
                     disabled={isLockedForUser}
                     onChange={(e) => {
-                      const next = e.target.checked;
-                      setIncludeHidden(next);
-                      fetchSnapshot(auditDate, next, true);
+                      setAuditorName(e.target.value);
+                      setIsDirty(true);
+                      setSavedBanner(null);
                     }}
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    placeholder="e.g. Ahmad Danial"
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
                   />
-                  Sertakan SKU tersembunyi / dummy
-                </label>
+                </div>
+
+                {/* Location */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-gray-700">Location</label>
+                    <button
+                      type="button"
+                      disabled={savingDefaultSlot === 'general' || isLockedForUser}
+                      onClick={() => handleSaveDefault('general')}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap disabled:opacity-50"
+                    >
+                      <BookmarkCheck className="w-3 h-3" />
+                      {savingDefaultSlot === 'general' ? 'Saving...' : 'Save Default'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={255}
+                    value={location}
+                    disabled={isLockedForUser}
+                    onChange={(e) => {
+                      setLocation(e.target.value);
+                      setIsDirty(true);
+                      setSavedBanner(null);
+                    }}
+                    placeholder="e.g. HQ Store / TTDI / Bangi"
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
+                  />
+                </div>
+
+                {/* Copy No. */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-gray-700">Copy No. (Optional)</label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={copyNo}
+                    disabled={isLockedForUser}
+                    onChange={(e) => {
+                      setCopyNo(e.target.value);
+                      setIsDirty(true);
+                      setSavedBanner(null);
+                    }}
+                    placeholder="e.g. 01"
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
+                  />
+                  <label
+                    data-tour="include-hidden"
+                    className="inline-flex items-center gap-2 text-[11px] text-gray-600 cursor-pointer pt-0.5"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={includeHidden}
+                      disabled={isLockedForUser}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setIncludeHidden(next);
+                        fetchSnapshot(auditDate, next, true);
+                      }}
+                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    Include hidden / dummy SKUs
+                  </label>
+                </div>
               </div>
             </div>
           </div>
 
           {/* KPI Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div data-tour="kpi-strip" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             <div className="bg-white rounded-xl border border-gray-200 p-3.5 shadow-sm">
-              <div className="text-xs text-gray-500 font-medium">Jumlah SKU</div>
+              <div className="text-xs text-gray-500 font-medium">Total SKUs</div>
               <div className="text-2xl font-bold text-gray-900 mt-0.5">{summary.totalSkus}</div>
             </div>
             <div className="bg-white rounded-xl border border-gray-200 p-3.5 shadow-sm">
-              <div className="text-xs text-gray-500 font-medium">Sudah Dikira</div>
+              <div className="text-xs text-gray-500 font-medium">Counted</div>
               <div className="text-2xl font-bold text-blue-700 mt-0.5">
                 {summary.countedSkus}
                 <span className="text-xs font-normal text-gray-400"> / {summary.totalSkus}</span>
@@ -1426,7 +1506,7 @@ export default function StockCount({
                   summary.mismatchedSkus > 0 ? 'text-red-700' : 'text-gray-500'
                 }`}
               >
-                Tidak Tally (Lari)
+                Mismatch
               </div>
               <div
                 className={`text-2xl font-bold mt-0.5 ${
@@ -1437,7 +1517,7 @@ export default function StockCount({
               </div>
             </div>
             <div className="bg-white rounded-xl border border-gray-200 p-3.5 shadow-sm col-span-2 sm:col-span-1">
-              <div className="text-xs text-gray-500 font-medium">Remarks Diisi</div>
+              <div className="text-xs text-gray-500 font-medium">Remarks Filled</div>
               <div className="text-xs font-semibold text-gray-700 mt-1.5 space-x-2">
                 <span className="text-amber-700">Dmg: {summary.damageCount}</span>
                 <span className="text-red-700">Miss: {summary.missingCount}</span>
@@ -1449,23 +1529,23 @@ export default function StockCount({
           {/* Search, Filter, Restore & AI Anomaly Button */}
           <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+              <div data-tour="search-filters" className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-auto">
                   <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Cari nama produk atau kod SKU..."
-                    className="pl-9 pr-3 py-1.5 rounded-xl border border-gray-300 text-sm w-60 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="Search product name or SKU code..."
+                    className="pl-9 pr-3 py-1.5 rounded-xl border border-gray-300 text-sm w-full sm:w-60 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
                 </div>
-                <div className="inline-flex rounded-xl bg-gray-100 p-0.5 text-xs font-semibold">
+                <div className="inline-flex flex-wrap rounded-xl bg-gray-100 p-0.5 text-xs font-semibold">
                   {(
                     [
-                      ['all', `Semua (${summary.totalSkus})`],
-                      ['pending', `Belum (${summary.pendingSkus})`],
-                      ['mismatch', `Lari (${summary.mismatchedSkus})`],
+                      ['all', `All (${summary.totalSkus})`],
+                      ['pending', `Pending (${summary.pendingSkus})`],
+                      ['mismatch', `Mismatch (${summary.mismatchedSkus})`],
                       ['tally', `Tally (${summary.tallySkus})`],
                     ] as Array<[FilterMode, string]>
                   ).map(([key, label]) => (
@@ -1491,15 +1571,17 @@ export default function StockCount({
                 {removedItems.length > 0 && !isLockedForUser && (
                   <button
                     type="button"
+                    data-tour="removed-tray-btn"
                     onClick={() => setShowRemovedPanel((v) => !v)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    SKU Dibuang ({removedItems.length})
+                    Removed SKUs ({removedItems.length})
                   </button>
                 )}
                 <button
                   type="button"
+                  data-tour="ai-check-btn"
                   disabled={analyzing || items.length === 0}
                   onClick={handleAnalyzeAnomalies}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition disabled:opacity-60"
@@ -1509,7 +1591,7 @@ export default function StockCount({
                   ) : (
                     <Sparkles className="w-3.5 h-3.5" />
                   )}
-                  AI Semak Error / Anomaly
+                  AI Check Error / Anomaly
                 </button>
               </div>
             </div>
@@ -1519,14 +1601,14 @@ export default function StockCount({
               <div className="px-4 py-3 bg-amber-50/70 border-b border-amber-200 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-amber-900">
-                    SKU yang dibuang daripada senarai audit ini:
+                    SKUs removed from this audit list:
                   </span>
                   <button
                     type="button"
                     onClick={handleRestoreAll}
                     className="text-xs font-semibold text-blue-700 hover:underline"
                   >
-                    Pulih Semua
+                    Restore All
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1557,23 +1639,23 @@ export default function StockCount({
                     <th rowSpan={2} className="px-4 py-2.5 border-r border-gray-200 text-left min-w-[230px]">
                       Items
                     </th>
-                    <th rowSpan={2} className="px-3 py-2.5 border-r border-gray-200 text-center w-28">
+                    <th data-tour="col-system-qty" rowSpan={2} className="px-3 py-2.5 border-r border-gray-200 text-center w-28">
                       <div className="inline-flex items-center gap-1">
                         <Lock className="w-3 h-3 text-gray-400" />
                         System Quantity
                       </div>
                     </th>
-                    <th rowSpan={2} className="px-3 py-2.5 border-r border-gray-200 text-center w-32">
+                    <th data-tour="col-manual-count" rowSpan={2} className="px-3 py-2.5 border-r border-gray-200 text-center w-32">
                       Manual Count Quantity
                     </th>
-                    <th rowSpan={2} className="px-2 py-2.5 border-r border-gray-200 text-center w-20">
-                      Beza
+                    <th data-tour="col-difference" rowSpan={2} className="px-2 py-2.5 border-r border-gray-200 text-center w-20">
+                      Diff
                     </th>
-                    <th colSpan={3} className="px-3 py-1.5 border-r border-b border-gray-200 text-center">
+                    <th data-tour="col-remarks" colSpan={3} className="px-3 py-1.5 border-r border-b border-gray-200 text-center">
                       Remarks
                     </th>
-                    <th rowSpan={2} className="px-2 py-2.5 text-center w-14">
-                      Buang
+                    <th data-tour="col-remove" rowSpan={2} className="px-2 py-2.5 text-center w-14">
+                      Remove
                     </th>
                   </tr>
                   <tr className="bg-gray-50 text-gray-600 border-b border-gray-200 text-[11px] font-semibold uppercase">
@@ -1593,13 +1675,13 @@ export default function StockCount({
                     <tr>
                       <td colSpan={9} className="py-12 text-center text-gray-500">
                         <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-600" />
-                        Menarik baki stok bagi tarikh {formatAuditDateDisplay(auditDate)}...
+                        Loading stock balance for {formatAuditDateDisplay(auditDate)}...
                       </td>
                     </tr>
                   ) : filteredItems.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="py-12 text-center text-gray-500 text-sm">
-                        Tiada SKU sepadan dengan penapis sekarang.
+                        No SKUs match the current filter.
                       </td>
                     </tr>
                   ) : (
@@ -1650,7 +1732,7 @@ export default function StockCount({
                               </span>
                               {!item.hasHistoryOnDate && (
                                 <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                                  Tiada transaksi sebelum tarikh
+                                  No transactions before this date
                                 </span>
                               )}
                             </div>
@@ -1665,7 +1747,10 @@ export default function StockCount({
                                   )}
                                 </div>
                                 {stripsFactor && !isLockedForUser && (
-                                  <div className="inline-flex items-center rounded-md bg-gray-100 p-0.5 text-[10px] font-semibold">
+                                  <div
+                                    data-tour="tadigra-unit-toggle"
+                                    className="inline-flex items-center rounded-md bg-gray-100 p-0.5 text-[10px] font-semibold"
+                                  >
                                     <button
                                       type="button"
                                       onClick={() => toggleItemUnit(item.sku, 'strips')}
@@ -1697,7 +1782,7 @@ export default function StockCount({
                           {/* Locked System Quantity */}
                           <td
                             className="px-3 py-2.5 border-r border-gray-200 text-center bg-gray-50/60 select-all"
-                            title="Data dari sistem — tidak boleh diubah"
+                            title="System data — read-only"
                           >
                             <span className="inline-block font-bold text-gray-800 text-base tabular-nums">
                               {item.systemQuantity}
@@ -1720,7 +1805,7 @@ export default function StockCount({
                                 updateItemField(item.sku, 'manualQuantity', e.target.value)
                               }
                               onKeyDown={(e) => handleManualKeyDown(e, item.sku)}
-                              placeholder={isStripsMode ? 'Strips...' : 'Isi...'}
+                              placeholder={isStripsMode ? 'Strips...' : 'Qty...'}
                               className={`w-24 rounded-lg border px-2.5 py-1.5 text-center font-semibold text-sm tabular-nums focus:ring-2 focus:outline-none disabled:bg-gray-100 ${
                                 isMismatch
                                   ? 'border-red-300 bg-white text-red-700 focus:ring-red-400'
@@ -1741,7 +1826,7 @@ export default function StockCount({
                               >
                                 {formatQty(item.manualRawCount)} ÷ {stripsFactor} ={' '}
                                 {formatQty(item.manualQuantity)} SKU
-                                {hasOddStrip ? ' (ganjil!)' : ''}
+                                {hasOddStrip ? ' (odd!)' : ''}
                               </div>
                             )}
                             {stripsFactor && !isStripsMode && item.manualQuantity !== null && (
@@ -1813,7 +1898,7 @@ export default function StockCount({
                               type="button"
                               disabled={isLockedForUser}
                               onClick={() => handleRemoveSku(item.sku)}
-                              title={`Buang ${item.skuName} daripada kiraan`}
+                              title={`Remove ${item.skuName} from this count`}
                               className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition disabled:opacity-30 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1830,16 +1915,16 @@ export default function StockCount({
 
           {/* AI / Smart System Diagnostic Results */}
           {aiReport && (
-            <div className="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden">
+            <div data-tour="ai-report-panel" className="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden">
               <div className="px-5 py-4 bg-gradient-to-r from-indigo-50 to-purple-50 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-indigo-600" />
                   <div>
                     <h3 className="text-sm font-bold text-indigo-950">
-                      Laporan Semakan Error &amp; Anomali Sistem
+                      System Error &amp; Anomaly Report
                     </h3>
                     <p className="text-[11px] text-indigo-700">
-                      Julat imbasan: {formatAuditDateDisplay(aiReport.windowFrom)} – {formatAuditDateDisplay(aiReport.windowTo)} • {aiReport.checkedSkus.length} SKU disemak
+                      Scan window: {formatAuditDateDisplay(aiReport.windowFrom)} – {formatAuditDateDisplay(aiReport.windowTo)} • {aiReport.checkedSkus.length} SKUs checked
                     </p>
                   </div>
                 </div>
@@ -1848,7 +1933,7 @@ export default function StockCount({
                     ? `Gemini AI (${aiReport.ai.model || 'flash'})`
                     : aiReport.ai.provider === 'openai'
                     ? `OpenAI (${aiReport.ai.model || 'mini'})`
-                    : 'Semakan Pintar Automatik'}
+                    : 'Auto Smart Check'}
                 </span>
               </div>
 
@@ -1867,7 +1952,7 @@ export default function StockCount({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="rounded-xl border border-gray-200 p-4 bg-gray-50/50 space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700">
-                      Kemungkinan Punca
+                      Possible Causes
                     </h4>
                     <ul className="space-y-1.5 text-xs text-gray-700 list-disc pl-4">
                       {aiReport.ai.possibleCauses.map((cause, idx) => (
@@ -1877,7 +1962,7 @@ export default function StockCount({
                   </div>
                   <div className="rounded-xl border border-gray-200 p-4 bg-gray-50/50 space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700">
-                      Langkah Semakan Disyorkan
+                      Recommended Checks
                     </h4>
                     <ul className="space-y-1.5 text-xs text-gray-700 list-disc pl-4">
                       {aiReport.ai.recommendedChecks.map((step, idx) => (
@@ -1890,7 +1975,7 @@ export default function StockCount({
                 {aiReport.findings.length > 0 && (
                   <div className="space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                      Bukti Sistem Dijumpai ({aiReport.findings.length})
+                      System Findings ({aiReport.findings.length})
                     </h4>
                     <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                       {aiReport.findings.map((f) => (
@@ -1915,7 +2000,7 @@ export default function StockCount({
                                     : 'bg-gray-200 text-gray-800'
                                 }`}
                               >
-                                {f.severity === 'high' ? 'Tinggi' : f.severity === 'medium' ? 'Sederhana' : 'Info'}
+                                {f.severity === 'high' ? 'High' : f.severity === 'medium' ? 'Medium' : 'Info'}
                               </span>
                               <span className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-gray-200">
                                 {f.sku}
@@ -1941,8 +2026,8 @@ export default function StockCount({
           {/* Checked By & Verified & Approved By Section (exact match to HIM-FRM-OP-003) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Checked By */}
-            <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div data-tour="checked-by-card" className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
                 <h3 className="text-base font-bold text-gray-900">Checked By:</h3>
                 <button
                   type="button"
@@ -1951,7 +2036,7 @@ export default function StockCount({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition disabled:opacity-50"
                 >
                   <BookmarkCheck className="w-3.5 h-3.5" />
-                  {savingDefaultSlot === 'checked_by' ? 'Menyimpan...' : 'Save as Default'}
+                  {savingDefaultSlot === 'checked_by' ? 'Saving...' : 'Save as Default'}
                 </button>
               </div>
 
@@ -1979,12 +2064,12 @@ export default function StockCount({
                       setIsDirty(true);
                       setSavedBanner(null);
                     }}
-                    placeholder="Nama penyemak"
+                    placeholder="Checker name"
                     className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-gray-600">Date (Auto, boleh edit)</label>
+                  <label className="text-xs font-semibold text-gray-600">Date (Auto, editable)</label>
                   <input
                     type="date"
                     value={checkedByDate}
@@ -2001,8 +2086,8 @@ export default function StockCount({
             </div>
 
             {/* Verified & Approved By */}
-            <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div data-tour="verified-by-card" className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-bold text-gray-900">Verified &amp; Approved By:</h3>
                   {!canApprove && (
@@ -2020,7 +2105,7 @@ export default function StockCount({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition disabled:opacity-50"
                   >
                     <BookmarkCheck className="w-3.5 h-3.5" />
-                    {savingDefaultSlot === 'verified_by' ? 'Menyimpan...' : 'Save as Default'}
+                    {savingDefaultSlot === 'verified_by' ? 'Saving...' : 'Save as Default'}
                   </button>
                 )}
               </div>
@@ -2035,7 +2120,7 @@ export default function StockCount({
                   setSavedBanner(null);
                 }}
                 disabled={!canApprove}
-                disabledHint="Admin / Dev sahaja"
+                disabledHint="Admin/Dev only"
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -2052,12 +2137,12 @@ export default function StockCount({
                       setIsDirty(true);
                       setSavedBanner(null);
                     }}
-                    placeholder={canApprove ? 'Nama pelulus' : 'Diisi oleh Admin/Dev'}
+                    placeholder={canApprove ? 'Approver name' : 'Filled by Admin/Dev'}
                     className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-500"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-gray-600">Date (Auto, boleh edit)</label>
+                  <label className="text-xs font-semibold text-gray-600">Date (Auto, editable)</label>
                   <input
                     type="date"
                     value={verifiedByDate}
@@ -2076,7 +2161,7 @@ export default function StockCount({
 
           {/* Action Bar */}
           <div className="sticky bottom-3 z-20 bg-white/95 backdrop-blur rounded-2xl border border-gray-200 shadow-lg p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+            <div data-tour="action-bar-save" className="flex flex-wrap items-center gap-2">
               {!isLockedForUser && (
                 <>
                   <button
@@ -2112,7 +2197,7 @@ export default function StockCount({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div data-tour="action-bar-export" className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={exportingPdf || items.length === 0}
@@ -2129,12 +2214,26 @@ export default function StockCount({
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-semibold transition disabled:opacity-50"
               >
                 {sharingWa ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
-                Share ke WhatsApp
+                Share to WhatsApp
               </button>
             </div>
           </div>
         </div>
       )}
+
+      <StockCountGuide
+        isOpen={showGuide}
+        currentViewMode={viewMode}
+        onRequestViewMode={(mode) => {
+          setViewMode(mode);
+          if (mode === 'history') loadHistory();
+        }}
+        onClose={handleCloseGuide}
+        canApprove={canApprove}
+        hasRemovedItems={removedItems.length > 0}
+        hasAiReport={Boolean(aiReport)}
+        hasSavedBanner={Boolean(savedBanner)}
+      />
     </div>
   );
 }

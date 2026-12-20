@@ -34,19 +34,19 @@ export async function GET(
 
     const id = parseSessionId(context.params.id);
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID rekod tidak sah.' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Invalid record ID.' }, { status: 400 });
     }
 
     const record = await getStockCountSessionById(id);
     if (!record) {
-      return NextResponse.json({ success: false, error: 'Rekod tidak ditemui.' }, { status: 404 });
+      return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
     }
 
     return NextResponse.json({ success: true, session: record });
   } catch (error: any) {
     console.error('Error fetching stock count session:', error);
     return NextResponse.json(
-      { success: false, error: 'Gagal memuatkan rekod Stock Count.' },
+      { success: false, error: 'Failed to load Stock Count record.' },
       { status: 500 }
     );
   }
@@ -62,7 +62,7 @@ export async function PUT(
 
     const id = parseSessionId(context.params.id);
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID rekod tidak sah.' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Invalid record ID.' }, { status: 400 });
     }
 
     const effectiveRole = getEffectiveRole(session, req);
@@ -70,7 +70,7 @@ export async function PUT(
 
     const existing = await getStockCountSessionById(id);
     if (!existing) {
-      return NextResponse.json({ success: false, error: 'Rekod tidak ditemui.' }, { status: 404 });
+      return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
     }
 
     // Audit integrity: once approved, only Admin/Dev may modify the record
@@ -78,7 +78,7 @@ export async function PUT(
       return NextResponse.json(
         {
           success: false,
-          error: 'Rekod ini sudah disahkan (Verified & Approved) dan hanya boleh diubah oleh Admin/Dev.',
+          error: 'This record is Verified & Approved and can only be modified by Admin/Dev.',
         },
         { status: 403 }
       );
@@ -89,14 +89,14 @@ export async function PUT(
 
     if (!isValidIsoDate(auditDate)) {
       return NextResponse.json(
-        { success: false, error: 'Tarikh audit tidak sah.' },
+        { success: false, error: 'Invalid audit date.' },
         { status: 400 }
       );
     }
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'Sekurang-kurangnya satu SKU perlu ada dalam borang Stock Count.' },
+        { success: false, error: 'At least one SKU is required in the Stock Count form.' },
         { status: 400 }
       );
     }
@@ -109,7 +109,7 @@ export async function PUT(
 
     if (status === 'approved' && !canApprove) {
       return NextResponse.json(
-        { success: false, error: 'Hanya Admin/Dev boleh mengesahkan (Verified & Approved) borang ini.' },
+        { success: false, error: 'Only Admin/Dev can mark this form as Verified & Approved.' },
         { status: 403 }
       );
     }
@@ -150,7 +150,7 @@ export async function PUT(
         if (rawCandidate !== null && rawCandidate !== undefined && rawCandidate !== '') {
           const parsed = Number(rawCandidate);
           if (!Number.isFinite(parsed) || parsed < 0) {
-            throw new Error(`Kuantiti manual untuk ${sanitizeText(item.sku, 80)} mesti nombor 0 atau ke atas.`);
+            throw new Error(`Manual quantity for ${sanitizeText(item.sku, 80)} must be a number 0 or higher.`);
           }
           parsedRaw = parsed;
         }
@@ -175,7 +175,7 @@ export async function PUT(
 
     if (items.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'Sekurang-kurangnya satu SKU sah perlu ada dalam borang Stock Count.' },
+        { success: false, error: 'At least one valid SKU is required in the Stock Count form.' },
         { status: 400 }
       );
     }
@@ -206,14 +206,14 @@ export async function PUT(
       return NextResponse.json(
         {
           success: false,
-          error: 'Rekod ini sudah disahkan (Verified & Approved) dan hanya boleh diubah oleh Admin/Dev.',
+          error: 'This record is Verified & Approved and can only be modified by Admin/Dev.',
         },
         { status: 403 }
       );
     }
 
     if (!updated) {
-      return NextResponse.json({ success: false, error: 'Rekod tidak ditemui.' }, { status: 404 });
+      return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
     }
 
     await logActivity({
@@ -238,12 +238,13 @@ export async function PUT(
     return NextResponse.json({ success: true, session: updated });
   } catch (error: any) {
     console.error('Error updating stock count session:', error);
+    const errMsg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
     const isValidation =
-      error?.message?.includes('tandatangan') ||
-      error?.message?.includes('Kuantiti manual') ||
-      error?.message?.includes('Tiada SKU sah');
+      errMsg.includes('signature') ||
+      errMsg.includes('manual quantity') ||
+      errMsg.includes('no valid sku');
     return NextResponse.json(
-      { success: false, error: isValidation ? error.message : 'Gagal mengemas kini rekod Stock Count.' },
+      { success: false, error: isValidation ? error.message : 'Failed to update Stock Count record.' },
       { status: isValidation ? 400 : 500 }
     );
   }
@@ -259,7 +260,7 @@ export async function DELETE(
 
     const id = parseSessionId(context.params.id);
     if (!id) {
-      return NextResponse.json({ success: false, error: 'ID rekod tidak sah.' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Invalid record ID.' }, { status: 400 });
     }
 
     const effectiveRole = getEffectiveRole(session, req);
@@ -267,13 +268,13 @@ export async function DELETE(
 
     const existing = await getStockCountSessionById(id);
     if (!existing) {
-      return NextResponse.json({ success: false, error: 'Rekod tidak ditemui.' }, { status: 404 });
+      return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
     }
 
     const isOwnerDraft = existing.status === 'draft' && existing.createdBy === session.user.id;
     if (!isAdminOrDev && !isOwnerDraft) {
       return NextResponse.json(
-        { success: false, error: 'Hanya Admin/Dev boleh memadam rekod yang sudah dihantar atau disahkan.' },
+        { success: false, error: 'Only Admin/Dev can delete submitted or approved records.' },
         { status: 403 }
       );
     }
@@ -293,7 +294,7 @@ export async function DELETE(
   } catch (error: any) {
     console.error('Error deleting stock count session:', error);
     return NextResponse.json(
-      { success: false, error: 'Gagal memadam rekod Stock Count.' },
+      { success: false, error: 'Failed to delete Stock Count record.' },
       { status: 500 }
     );
   }
