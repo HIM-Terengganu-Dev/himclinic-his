@@ -25,6 +25,9 @@ import {
   X,
   Eye,
   HelpCircle,
+  Bell,
+  ArrowRight,
+  Check,
 } from 'lucide-react';
 import SignaturePad from '@/components/SignaturePad';
 import StockCountGuide, { getStockCountGuideStorageKey } from '@/components/StockCountGuide';
@@ -52,6 +55,7 @@ import {
 import { fetchWithRole } from '@/lib/utils/fetchWithRole';
 import { generateStockCountPdf } from '@/lib/pdf/stockCountPdf';
 import { AccessTabKey } from '@/lib/auth/permissions';
+import { readUrlParam, updateUrlParams } from '@/lib/utils/urlState';
 
 interface StockCountProps {
   currentUserId?: number | null;
@@ -62,7 +66,30 @@ interface StockCountProps {
 }
 
 type ViewMode = 'form' | 'history';
-type FilterMode = 'all' | 'pending' | 'mismatch' | 'tally';
+type FilterMode = 'all' | 'pending' | 'mismatch' | 'tally' | 'updated';
+
+interface LiveStockChange {
+  sku: string;
+  skuName: string;
+  previousQty: number;
+  newQty: number;
+  updatedAt: string;
+  isNewSku?: boolean;
+}
+
+function formatTimeNowGMT8(): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date());
+  } catch {
+    return new Date().toTimeString().slice(0, 8);
+  }
+}
 
 function statusBadge(status: StockCountStatus) {
   if (status === 'approved') {
@@ -108,14 +135,34 @@ export default function StockCount({
     : true;
   const today = useMemo(() => getTodayDateGMT8(), []);
 
-  // View & History
-  const [viewMode, setViewMode] = useState<ViewMode>(canViewForm ? 'form' : 'history');
+  // View & History (restore from URL params on refresh)
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    const fromUrl = readUrlParam('scView');
+    if (fromUrl === 'history' && canViewHistory) return 'history';
+    if (fromUrl === 'form' && canViewForm) return 'form';
+    return canViewForm ? 'form' : 'history';
+  });
+
+  const setViewMode = useCallback((mode: ViewMode) => {
+    setViewModeState(mode);
+    updateUrlParams(
+      {
+        scView: mode,
+        scSession: mode === 'history' ? null : undefined,
+      },
+      'replace'
+    );
+  }, []);
 
   useEffect(() => {
     if (viewMode === 'form' && !canViewForm && canViewHistory) {
-      setViewMode('history');
+      setViewModeState('history');
+      updateUrlParams({ scView: 'history', scSession: null }, 'replace');
     } else if (viewMode === 'history' && !canViewHistory && canViewForm) {
-      setViewMode('form');
+      setViewModeState('form');
+      updateUrlParams({ scView: 'form' }, 'replace');
+    } else {
+      updateUrlParams({ scView: viewMode }, 'replace');
     }
   }, [viewMode, canViewForm, canViewHistory]);
   const [historyList, setHistoryList] = useState<StockCountSession[]>([]);
@@ -136,6 +183,25 @@ export default function StockCount({
   const [removedItems, setRemovedItems] = useState<StockCountItem[]>([]);
   const [showRemovedPanel, setShowRemovedPanel] = useState(false);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+
+  // Live stock change detection (while counting unapproved audits)
+  const [liveStockChanges, setLiveStockChanges] = useState<Record<string, LiveStockChange>>({});
+  const [liveLastCheckedAt, setLiveLastCheckedAt] = useState<string | null>(null);
+  const [isLiveChecking, setIsLiveChecking] = useState(false);
+  const pollInFlightRef = useRef(false);
+  const removedItemsRef = useRef<StockCountItem[]>([]);
+  const itemsRef = useRef<StockCountItem[]>([]);
+  const rowRefs = useRef<Record<string, HTMLElement | null>>({});
+  const mobileRowRefs = useRef<Record<string, HTMLElement | null>>({});
+  const mobileManualInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  useEffect(() => {
+    removedItemsRef.current = removedItems;
+  }, [removedItems]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   // Sign-Off
   const [checkedByName, setCheckedByName] = useState<string>(currentUserName || '');
@@ -238,10 +304,14 @@ export default function StockCount({
     }, 5000);
   }, []);
 
-  const isLockedForUser = sessionStatus === 'approved' && !canApprove;
+  // Permanent lock: once Verified & Approved, nobody (including Admin/Dev) may edit or delete
+  const isLockedForUser = sessionStatus === 'approved';
 
   // Derived stats
   const summary = useMemo(() => computeStockCountSummary(items), [items]);
+
+  const updatedSkuKeys = useMemo(() => Object.keys(liveStockChanges), [liveStockChanges]);
+  const updatedSkuCount = updatedSkuKeys.length;
 
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -260,9 +330,47 @@ export default function StockCount({
       if (filterMode === 'tally') {
         return item.manualQuantity !== null && item.manualQuantity === item.systemQuantity;
       }
+      if (filterMode === 'updated') {
+        return Boolean(liveStockChanges[item.sku]);
+      }
       return true;
     });
-  }, [items, searchTerm, filterMode]);
+  }, [items, searchTerm, filterMode, liveStockChanges]);
+
+  // Keep filter sensible if user dismisses the last updated SKU badge
+  useEffect(() => {
+    if (filterMode === 'updated' && updatedSkuCount === 0) {
+      setFilterMode('all');
+    }
+  }, [filterMode, updatedSkuCount]);
+
+  const dismissLiveChange = useCallback((sku: string) => {
+    setLiveStockChanges((prev) => {
+      if (!prev[sku]) return prev;
+      const next = { ...prev };
+      delete next[sku];
+      return next;
+    });
+  }, []);
+
+  const dismissAllLiveChanges = useCallback(() => {
+    setLiveStockChanges({});
+  }, []);
+
+  const jumpToSkuRow = useCallback((sku: string) => {
+    const isMobile =
+      typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches;
+    const el = isMobile ? mobileRowRefs.current[sku] : rowRefs.current[sku];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const input = isMobile ? mobileManualInputRefs.current[sku] : manualInputRefs.current[sku];
+    if (input) {
+      setTimeout(() => {
+        input.focus({ preventScroll: true });
+      }, 250);
+    }
+  }, []);
 
   // Load history
   const loadHistory = useCallback(async () => {
@@ -374,10 +482,12 @@ export default function StockCount({
         if (!preserveManual) {
           setRemovedItems([]);
           setShowRemovedPanel(false);
+          setLiveStockChanges({});
         } else {
           // Only drop removed SKUs that no longer exist in the new snapshot
           const validSkus = new Set(mapped.map((m) => m.sku));
           setRemovedItems((prev) => prev.filter((r) => validSkus.has(r.sku)));
+          setLiveStockChanges({});
         }
         setAiReport(null);
         setSavedBanner(null);
@@ -407,6 +517,51 @@ export default function StockCount({
       if (!active) return;
       loadHistory();
       if (!canViewForm) return;
+
+      // If user refreshed while viewing a saved Stock Count session, restore it
+      const urlSessionParam = readUrlParam('scSession');
+      if (urlSessionParam && /^\d+$/.test(urlSessionParam)) {
+        const parsedId = Number(urlSessionParam);
+        if (parsedId > 0) {
+          setLoadingSnapshot(true);
+          try {
+            const res = await fetchWithRole(`/api/stock-count/sessions/${parsedId}`, { cache: 'no-store' });
+            const data = await res.json();
+            if (active && res.ok && data.success && data.session) {
+              const s = data.session as StockCountSession;
+              setSessionId(s.id);
+              setSessionAuditDate(s.auditDate);
+              setSessionStatus(s.status);
+              setAuditDate(s.auditDate);
+              setAuditorName(s.auditorName || '');
+              setLocation(s.location || '');
+              setCopyNo(s.copyNo || '');
+              setItems(s.items || []);
+              setRemovedItems([]);
+              setShowRemovedPanel(false);
+              setCheckedByName(s.checkedByName || '');
+              setCheckedBySignature(s.checkedBySignature || null);
+              setCheckedByDate(s.checkedByDate || today);
+              setVerifiedByName(s.verifiedByName || '');
+              setVerifiedBySignature(s.verifiedBySignature || null);
+              setVerifiedByDate(s.verifiedByDate || '');
+              setAiReport(s.aiAnalysis || null);
+              setFallbackWaUrl(null);
+              setIsDirty(false);
+              setSavedBanner(`Loaded record #${s.id} (${formatAuditDateDisplay(s.auditDate)}).`);
+              setViewMode('form');
+              return;
+            }
+          } catch (err) {
+            console.error('Failed restoring stock count session from URL:', err);
+          } finally {
+            if (active) setLoadingSnapshot(false);
+          }
+          // Clear invalid session ID from URL and fall back to today's snapshot
+          updateUrlParams({ scSession: null }, 'replace');
+        }
+      }
+
       // Pull today's snapshot automatically
       setLoadingSnapshot(true);
       try {
@@ -454,6 +609,179 @@ export default function StockCount({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canApprove]);
+
+  // Live stock polling: reflect system stock changes on the spot while counting
+  // Preserves all manual counts & remarks, updates systemQty + diff, and badges changed SKUs.
+  const checkLiveStockUpdates = useCallback(async () => {
+    if (
+      !canViewForm ||
+      viewMode !== 'form' ||
+      sessionStatus === 'approved' ||
+      loadingSnapshot ||
+      items.length === 0 ||
+      pollInFlightRef.current
+    ) {
+      return;
+    }
+
+    pollInFlightRef.current = true;
+    setIsLiveChecking(true);
+    try {
+      const includeHiddenFlag = includeHidden ? 'true' : 'false';
+      const res = await fetchWithRole(
+        `/api/stock-count/snapshot?date=${encodeURIComponent(auditDate)}&includeHidden=${includeHiddenFlag}&live=1`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.items)) return;
+
+      const snapshotRows = data.items as StockCountSnapshotRow[];
+      const rowMap = new Map(snapshotRows.map((r) => [r.sku, r]));
+      const nowTime = formatTimeNowGMT8();
+      setLiveLastCheckedAt(nowTime);
+
+      const removedSkuSet = new Set(removedItemsRef.current.map((r) => r.sku));
+      const currentItems = itemsRef.current;
+      if (currentItems.length === 0) return;
+
+      const detectedChanges: LiveStockChange[] = [];
+      const existingSkus = new Set(currentItems.map((it) => it.sku));
+
+      const updatedItems = currentItems.map((item) => {
+        const fresh = rowMap.get(item.sku);
+        if (!fresh || fresh.systemQuantity === item.systemQuantity) return item;
+
+        detectedChanges.push({
+          sku: item.sku,
+          skuName: item.skuName,
+          previousQty: item.systemQuantity,
+          newQty: fresh.systemQuantity,
+          updatedAt: nowTime,
+        });
+
+        return item;
+      });
+
+      const addedSnapshots: StockCountSnapshotRow[] = [];
+      for (const fresh of snapshotRows) {
+        if (!existingSkus.has(fresh.sku) && !removedSkuSet.has(fresh.sku)) {
+          detectedChanges.push({
+            sku: fresh.sku,
+            skuName: fresh.skuName,
+            previousQty: 0,
+            newQty: fresh.systemQuantity,
+            updatedAt: nowTime,
+            isNewSku: true,
+          });
+          addedSnapshots.push(fresh);
+        }
+      }
+
+      if (detectedChanges.length === 0) return;
+
+      // Apply updates purely inside setItems so user's concurrent edits are preserved
+      setItems((prevItems) => {
+        const prevSkuSet = new Set(prevItems.map((it) => it.sku));
+        const nextItems = prevItems.map((item) => {
+          const fresh = rowMap.get(item.sku);
+          if (!fresh || fresh.systemQuantity === item.systemQuantity) return item;
+          const nextDiff =
+            item.manualQuantity === null
+              ? null
+              : roundQty(item.manualQuantity - fresh.systemQuantity);
+          return {
+            ...item,
+            systemQuantity: fresh.systemQuantity,
+            difference: nextDiff,
+            hasHistoryOnDate: fresh.hasHistoryOnDate,
+          };
+        });
+
+        const addedItems: StockCountItem[] = [];
+        for (const fresh of addedSnapshots) {
+          if (!prevSkuSet.has(fresh.sku) && !removedSkuSet.has(fresh.sku)) {
+            addedItems.push({
+              singleSkuId: fresh.singleSkuId,
+              sku: fresh.sku,
+              skuName: fresh.skuName,
+              skuNote: fresh.skuNote,
+              systemQuantity: fresh.systemQuantity,
+              manualQuantity: null,
+              manualInputUnit: getStripsPerSku(fresh.sku) ? 'strips' : 'sku',
+              manualRawCount: null,
+              difference: null,
+              remarkDamage: '',
+              remarkMissing: '',
+              remarkRecounted: '',
+              sortOrder: nextItems.length + addedItems.length,
+              hasHistoryOnDate: fresh.hasHistoryOnDate,
+            });
+          }
+        }
+        return addedItems.length > 0 ? [...nextItems, ...addedItems] : nextItems;
+      });
+      void updatedItems;
+
+      if (detectedChanges.length > 0) {
+        setLiveStockChanges((prev) => {
+          const next = { ...prev };
+          for (const ch of detectedChanges) {
+            const existing = prev[ch.sku];
+            next[ch.sku] = {
+              sku: ch.sku,
+              skuName: ch.skuName,
+              // Keep the original qty user started with until acknowledged
+              previousQty: existing ? existing.previousQty : ch.previousQty,
+              newQty: ch.newQty,
+              updatedAt: ch.updatedAt,
+              isNewSku: existing?.isNewSku || ch.isNewSku,
+            };
+          }
+          return next;
+        });
+
+        const preview = detectedChanges
+          .slice(0, 3)
+          .map((c) => (c.isNewSku ? `${c.sku} (New: ${c.newQty})` : `${c.sku} (${c.previousQty}→${c.newQty})`))
+          .join(', ');
+        const more = detectedChanges.length > 3 ? ` +${detectedChanges.length - 3} more` : '';
+        showToast('info', `Stock updated live: ${preview}${more}`);
+      }
+    } catch {
+      // Silent failure for background live polling
+    } finally {
+      pollInFlightRef.current = false;
+      setIsLiveChecking(false);
+    }
+  }, [canViewForm, viewMode, sessionStatus, loadingSnapshot, items.length, includeHidden, auditDate, showToast]);
+
+  useEffect(() => {
+    if (!canViewForm || viewMode !== 'form' || sessionStatus === 'approved' || loadingSnapshot) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        checkLiveStockUpdates();
+      }
+    }, 15000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkLiveStockUpdates();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [canViewForm, viewMode, sessionStatus, loadingSnapshot, checkLiveStockUpdates]);
 
   const handleLoadDate = async () => {
     if (isLockedForUser) return;
@@ -508,6 +836,7 @@ export default function StockCount({
     setFallbackWaUrl(null);
     setRemovedItems([]);
     setShowRemovedPanel(false);
+    setLiveStockChanges({});
     setFilterMode('all');
     setSearchTerm('');
     await loadDefaults();
@@ -515,6 +844,7 @@ export default function StockCount({
     setIncludeHidden(false);
     setIsDirty(false);
     setViewMode('form');
+    updateUrlParams({ scView: 'form', scSession: null }, 'replace');
   };
 
   const handleOpenSession = async (id: number) => {
@@ -536,6 +866,7 @@ export default function StockCount({
       setItems(s.items || []);
       setRemovedItems([]);
       setShowRemovedPanel(false);
+      setLiveStockChanges({});
       setCheckedByName(s.checkedByName || '');
       setCheckedBySignature(s.checkedBySignature || null);
       setCheckedByDate(s.checkedByDate || today);
@@ -548,6 +879,7 @@ export default function StockCount({
       setIsDirty(false);
       setSavedBanner(`Loaded record #${s.id} (${formatAuditDateDisplay(s.auditDate)}).`);
       setViewMode('form');
+      updateUrlParams({ scView: 'form', scSession: String(s.id) }, 'replace');
     } catch (err) {
       console.error('Open session error:', err);
       showToast('error', 'Error loading audit record.');
@@ -752,6 +1084,10 @@ export default function StockCount({
 
   const handleSave = async (targetStatus: StockCountStatus) => {
     if (savingRef.current) return;
+    if (isLockedForUser) {
+      showToast('error', 'This record is Verified & Approved and is permanently locked.');
+      return;
+    }
     if (items.length === 0) {
       showToast('error', 'No SKUs in the list. Load stock data first.');
       return;
@@ -832,6 +1168,7 @@ export default function StockCount({
       setSessionId(saved.id);
       setSessionAuditDate(saved.auditDate);
       setSessionStatus(saved.status);
+      updateUrlParams({ scView: 'form', scSession: String(saved.id) }, 'replace');
       setItems(saved.items || []);
       setRemovedItems([]);
       setShowRemovedPanel(false);
@@ -1030,6 +1367,7 @@ export default function StockCount({
         setSessionAuditDate(null);
         setSessionStatus('draft');
         setSavedBanner(null);
+        updateUrlParams({ scSession: null }, 'replace');
       }
       loadHistory();
       showToast('success', 'Stock Count record deleted.');
@@ -1047,7 +1385,7 @@ export default function StockCount({
       {/* Floating Toast */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-md rounded-xl border px-4 py-3 shadow-lg flex items-start gap-2.5 text-sm font-medium ${
+          className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-md z-50 rounded-xl border px-4 py-3 shadow-lg flex items-start gap-2.5 text-sm font-medium ${
             toast.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : toast.type === 'error'
@@ -1183,7 +1521,97 @@ export default function StockCount({
               No Stock Count records saved yet.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile History Cards */}
+              <div className="md:hidden divide-y divide-gray-200">
+                {historyList.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className={`p-4 space-y-2.5 ${rec.mismatchedSkus > 0 ? 'bg-red-50/40' : 'bg-white'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-gray-900 text-sm">
+                          {formatAuditDateDisplay(rec.auditDate)}
+                        </div>
+                        <div className="text-[11px] text-gray-500">
+                          #{rec.id} • {rec.docNo}
+                        </div>
+                      </div>
+                      {statusBadge(rec.status)}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs text-gray-600 bg-gray-50/80 rounded-lg p-2.5 border border-gray-100">
+                      <div>
+                        <span className="text-gray-400 block text-[10px] uppercase">Location</span>
+                        <span className="font-medium text-gray-800">{rec.location || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[10px] uppercase">Auditor</span>
+                        <span className="font-medium text-gray-800">{rec.auditorName || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[10px] uppercase">Counted</span>
+                        <span className="font-semibold text-gray-800">
+                          {rec.countedSkus} / {rec.totalSkus} SKUs
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[10px] uppercase">Mismatch</span>
+                        {rec.mismatchedSkus > 0 ? (
+                          <span className="font-bold text-red-700">{rec.mismatchedSkus} off</span>
+                        ) : rec.countedSkus > 0 ? (
+                          <span className="font-semibold text-emerald-700">Tally</span>
+                        ) : (
+                          <span className="text-gray-400">-</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSession(rec.id)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleHistoryAction(rec.id, 'pdf')}
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
+                        title="Download PDF"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleHistoryAction(rec.id, 'wa')}
+                        className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700"
+                        title="Share to WhatsApp"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                      {rec.status !== 'approved' &&
+                        (canApprove || (rec.status === 'draft' && currentUserId !== null && rec.createdBy === currentUserId)) && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmId(rec.id)}
+                            className="inline-flex items-center justify-center p-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600"
+                            title="Delete record"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop History Table */}
+              <div className="hidden md:block overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
                 <thead className="bg-gray-50 text-xs font-semibold text-gray-600 uppercase tracking-wider">
                   <tr>
@@ -1259,7 +1687,8 @@ export default function StockCount({
                           >
                             <Share2 className="w-3.5 h-3.5" />
                           </button>
-                          {(canApprove || (rec.status === 'draft' && currentUserId !== null && rec.createdBy === currentUserId)) && (
+                          {rec.status !== 'approved' &&
+                            (canApprove || (rec.status === 'draft' && currentUserId !== null && rec.createdBy === currentUserId)) && (
                             <button
                               type="button"
                               onClick={() => setDeleteConfirmId(rec.id)}
@@ -1275,12 +1704,13 @@ export default function StockCount({
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
 
           {deleteConfirmId !== null && (
-            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-3 sm:p-4">
+              <div className="bg-white rounded-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl">
                 <h4 className="font-bold text-gray-900">Delete Audit Record #{deleteConfirmId}?</h4>
                 <p className="text-sm text-gray-600">
                   This will permanently delete this Stock Count audit record (live system stock is not affected).
@@ -1310,12 +1740,12 @@ export default function StockCount({
       ) : (
         /* Main Audit Form View */
         <div className="space-y-6">
-          {/* Locked Banner for Staff viewing Approved Audit */}
+          {/* Locked Banner for Verified & Approved Audit (immutable for everyone) */}
           {isLockedForUser && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center gap-2.5 text-sm text-emerald-900">
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex items-center gap-2.5 text-sm text-emerald-950">
               <Lock className="w-4 h-4 shrink-0 text-emerald-700" />
               <span>
-                This record has been <strong>Verified &amp; Approved</strong>. Staff can only view, download PDF, or share to WhatsApp. Contact an Admin if changes are needed.
+                This record has been <strong>Verified &amp; Approved</strong> and is permanently locked (read-only for everyone, including Admin). You can only view, download PDF, or share to WhatsApp.
               </span>
             </div>
           )}
@@ -1557,6 +1987,77 @@ export default function StockCount({
 
           {/* Search, Filter, Restore & AI Anomaly Button */}
           <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+            {/* Live Stock Update Notification Banner */}
+            {updatedSkuCount > 0 && sessionStatus !== 'approved' && (
+              <div className="px-4 py-3 bg-amber-50 border-b border-amber-300 flex flex-col gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="flex items-start gap-2 text-sm text-amber-950">
+                    <span className="relative flex h-5 w-5 shrink-0 mt-0.5 items-center justify-center">
+                      <span className="animate-ping absolute inline-flex h-4 w-4 rounded-full bg-amber-400 opacity-75"></span>
+                      <Bell className="relative w-4 h-4 text-amber-700" />
+                    </span>
+                    <div>
+                      <div className="font-bold">
+                        Live Stock Update Detected ({updatedSkuCount} SKU{updatedSkuCount > 1 ? 's' : ''})
+                      </div>
+                      <p className="text-xs text-amber-800">
+                        System quantities were updated automatically while you count. Your manual counts are safe — please double-check the highlighted SKU(s).
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode('updated')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition"
+                    >
+                      Show Updated ({updatedSkuCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={dismissAllLiveChanges}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Mark All Reviewed
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {updatedSkuKeys.map((sku) => {
+                    const ch = liveStockChanges[sku];
+                    return (
+                      <button
+                        key={sku}
+                        type="button"
+                        onClick={() => {
+                          if (filterMode !== 'all' && filterMode !== 'updated') {
+                            setFilterMode('all');
+                          }
+                          setTimeout(() => jumpToSkuRow(sku), 50);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-300 hover:bg-amber-100 text-[11px] font-semibold text-amber-900 transition"
+                        title={`Updated at ${ch.updatedAt} — click to jump to row`}
+                      >
+                        <span className="font-mono">{ch.sku}</span>
+                        <span className="text-amber-700 inline-flex items-center gap-0.5">
+                          {ch.isNewSku ? (
+                            `New (${ch.newQty})`
+                          ) : (
+                            <>
+                              {ch.previousQty}
+                              <ArrowRight className="w-2.5 h-2.5" />
+                              {ch.newQty}
+                            </>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
               <div data-tour="search-filters" className="flex flex-wrap items-center gap-2">
                 <div className="relative w-full sm:w-auto">
@@ -1576,6 +2077,9 @@ export default function StockCount({
                       ['pending', `Pending (${summary.pendingSkus})`],
                       ['mismatch', `Mismatch (${summary.mismatchedSkus})`],
                       ['tally', `Tally (${summary.tallySkus})`],
+                      ...(updatedSkuCount > 0
+                        ? ([['updated', `Updated (${updatedSkuCount})`]] as Array<[FilterMode, string]>)
+                        : []),
                     ] as Array<[FilterMode, string]>
                   ).map(([key, label]) => (
                     <button
@@ -1586,7 +2090,11 @@ export default function StockCount({
                         filterMode === key
                           ? key === 'mismatch' && summary.mismatchedSkus > 0
                             ? 'bg-red-600 text-white shadow-sm'
+                            : key === 'updated'
+                            ? 'bg-amber-600 text-white shadow-sm'
                             : 'bg-white text-gray-900 shadow-sm'
+                          : key === 'updated'
+                          ? 'text-amber-700 hover:text-amber-900'
                           : 'text-gray-600 hover:text-gray-900'
                       }`}
                     >
@@ -1597,6 +2105,18 @@ export default function StockCount({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {sessionStatus !== 'approved' && (
+                  <button
+                    type="button"
+                    onClick={() => checkLiveStockUpdates()}
+                    disabled={isLiveChecking || loadingSnapshot}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold transition disabled:opacity-60"
+                    title="Auto-checks system stock every 15 seconds while counting. Click to check now."
+                  >
+                    <span className={`w-2 h-2 rounded-full bg-emerald-500 ${isLiveChecking ? 'animate-ping' : 'animate-pulse'}`} />
+                    <span>{isLiveChecking ? 'Checking...' : liveLastCheckedAt ? `Live ${liveLastCheckedAt}` : 'Live Sync'}</span>
+                  </button>
+                )}
                 {removedItems.length > 0 && !isLockedForUser && (
                   <button
                     type="button"
@@ -1657,8 +2177,278 @@ export default function StockCount({
               </div>
             )}
 
-            {/* Main Audit Table */}
-            <div className="overflow-x-auto">
+            {/* Mobile Card Layout (thumb-friendly for phone counting in store) */}
+            <div className="md:hidden divide-y divide-gray-200">
+              {loadingSnapshot ? (
+                <div className="py-12 px-4 text-center text-gray-500 text-sm">
+                  <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-600" />
+                  Loading stock balance for {formatAuditDateDisplay(auditDate)}...
+                </div>
+              ) : filteredItems.length === 0 ? (
+                <div className="py-12 px-4 text-center text-gray-500 text-sm">
+                  No SKUs match the current filter.
+                </div>
+              ) : (
+                filteredItems.map((item) => {
+                  const rowIndex = items.findIndex((x) => x.sku === item.sku) + 1;
+                  const stripsFactor = getStripsPerSku(item.sku);
+                  const isStripsMode = Boolean(stripsFactor && item.manualInputUnit === 'strips');
+                  const displayInputValue = isStripsMode
+                    ? item.manualRawCount === null || item.manualRawCount === undefined
+                      ? ''
+                      : item.manualRawCount
+                    : item.manualQuantity === null
+                    ? ''
+                    : item.manualQuantity;
+                  const diff =
+                    item.manualQuantity === null
+                      ? null
+                      : roundQty(item.manualQuantity - item.systemQuantity);
+                  const isMismatch = diff !== null && diff !== 0;
+                  const isTally = diff === 0;
+                  const hasOddStrip =
+                    isStripsMode &&
+                    item.manualQuantity !== null &&
+                    !Number.isInteger(item.manualQuantity);
+                  const liveChange = liveStockChanges[item.sku];
+
+                  return (
+                    <div
+                      key={item.sku}
+                      ref={(el) => {
+                        mobileRowRefs.current[item.sku] = el;
+                      }}
+                      className={`p-3.5 space-y-3 transition-colors ${
+                        liveChange ? 'border-l-4 border-l-amber-500' : ''
+                      } ${
+                        liveChange && !isMismatch
+                          ? 'bg-amber-50/70'
+                          : isMismatch
+                          ? 'bg-red-50/80'
+                          : isTally
+                          ? 'bg-emerald-50/30'
+                          : 'bg-white'
+                      }`}
+                    >
+                      {/* Card Header */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-gray-400">#{rowIndex}</span>
+                            <span className="font-semibold text-sm text-gray-900 leading-snug">
+                              {item.skuName}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="text-[11px] font-mono text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
+                              {item.sku}
+                            </span>
+                            {liveChange && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-full">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                {liveChange.isNewSku
+                                  ? `New (${liveChange.updatedAt})`
+                                  : `Updated ${liveChange.previousQty}→${liveChange.newQty}`}
+                                <button
+                                  type="button"
+                                  onClick={() => dismissLiveChange(item.sku)}
+                                  className="ml-0.5 hover:text-amber-700"
+                                  aria-label="Dismiss update badge"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </span>
+                            )}
+                            {stripsFactor && (
+                              <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                                {item.systemQuantity * stripsFactor} strips (x{stripsFactor})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isLockedForUser}
+                          onClick={() => handleRemoveSku(item.sku)}
+                          className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition disabled:opacity-30 shrink-0"
+                          aria-label={`Remove ${item.skuName}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {stripsFactor && !isLockedForUser && (
+                        <div className="inline-flex items-center rounded-md bg-gray-100 p-0.5 text-[11px] font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => toggleItemUnit(item.sku, 'strips')}
+                            className={`px-2.5 py-1 rounded transition ${
+                              isStripsMode ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600'
+                            }`}
+                          >
+                            Strips (÷{stripsFactor})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleItemUnit(item.sku, 'sku')}
+                            className={`px-2.5 py-1 rounded transition ${
+                              !isStripsMode ? 'bg-gray-800 text-white shadow-sm' : 'text-gray-600'
+                            }`}
+                          >
+                            SKU Unit
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Numbers Grid */}
+                      <div className="grid grid-cols-3 gap-2 items-stretch">
+                        <div
+                          className={`rounded-xl border p-2 text-center flex flex-col justify-center ${
+                            liveChange
+                              ? 'bg-amber-100/70 border-amber-300'
+                              : 'bg-gray-50 border-gray-200'
+                          }`}
+                        >
+                          <div className="text-[10px] font-semibold text-gray-500 uppercase flex items-center justify-center gap-0.5">
+                            <Lock className="w-2.5 h-2.5" />
+                            System
+                          </div>
+                          <div
+                            className={`text-lg font-bold tabular-nums mt-0.5 ${
+                              liveChange ? 'text-amber-900' : 'text-gray-800'
+                            }`}
+                          >
+                            {item.systemQuantity}
+                          </div>
+                          {liveChange && !liveChange.isNewSku && (
+                            <div className="text-[10px] font-semibold text-amber-800">
+                              was {liveChange.previousQty}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col">
+                          <label className="text-[10px] font-semibold text-gray-500 uppercase text-center mb-1">
+                            Manual
+                          </label>
+                          <input
+                            ref={(el) => {
+                              mobileManualInputRefs.current[item.sku] = el;
+                            }}
+                            type="number"
+                            inputMode={stripsFactor && !isStripsMode ? 'decimal' : 'numeric'}
+                            min={0}
+                            step={stripsFactor && !isStripsMode ? '0.5' : '1'}
+                            disabled={isLockedForUser}
+                            value={displayInputValue}
+                            onChange={(e) =>
+                              updateItemField(item.sku, 'manualQuantity', e.target.value)
+                            }
+                            placeholder={isStripsMode ? 'Strips' : 'Qty'}
+                            className={`w-full flex-1 rounded-xl border px-2 py-2 text-center font-bold text-base tabular-nums focus:ring-2 focus:outline-none disabled:bg-gray-100 ${
+                              isMismatch
+                                ? 'border-red-300 bg-white text-red-700 focus:ring-red-400'
+                                : isTally
+                                ? 'border-emerald-300 bg-white text-emerald-700 focus:ring-emerald-400'
+                                : 'border-gray-300 bg-white text-gray-900 focus:ring-blue-500'
+                            }`}
+                          />
+                        </div>
+
+                        <div className="rounded-xl border border-gray-200 bg-white/80 p-2 text-center flex flex-col justify-center">
+                          <div className="text-[10px] font-semibold text-gray-500 uppercase">
+                            Diff
+                          </div>
+                          <div className="mt-1">
+                            {diff === null ? (
+                              <span className="text-sm text-gray-300">-</span>
+                            ) : isTally ? (
+                              <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
+                                0
+                              </span>
+                            ) : (
+                              <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 tabular-nums">
+                                {diff > 0 ? `+${formatQty(diff)}` : formatQty(diff)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isStripsMode && item.manualQuantity !== null && stripsFactor && (
+                        <div
+                          className={`text-[11px] font-semibold text-center ${
+                            hasOddStrip
+                              ? 'text-red-700'
+                              : isTally
+                              ? 'text-emerald-700'
+                              : 'text-blue-700'
+                          }`}
+                        >
+                          = {formatQty(item.manualQuantity)} SKU unit{item.manualQuantity === 1 ? '' : 's'}
+                          {hasOddStrip ? ' (check odd strips)' : ''}
+                        </div>
+                      )}
+
+                      {/* Compact Remarks Row */}
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
+                            Damage
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={255}
+                            disabled={isLockedForUser}
+                            value={item.remarkDamage}
+                            onChange={(e) =>
+                              updateItemField(item.sku, 'remarkDamage', e.target.value)
+                            }
+                            placeholder="-"
+                            className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-red-700 mb-0.5">
+                            Missing
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={255}
+                            disabled={isLockedForUser}
+                            value={item.remarkMissing}
+                            onChange={(e) =>
+                              updateItemField(item.sku, 'remarkMissing', e.target.value)
+                            }
+                            placeholder="-"
+                            className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-blue-700 mb-0.5">
+                            Recounted
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={255}
+                            disabled={isLockedForUser}
+                            value={item.remarkRecounted}
+                            onChange={(e) =>
+                              updateItemField(item.sku, 'remarkRecounted', e.target.value)
+                            }
+                            placeholder="-"
+                            className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Main Audit Table */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="min-w-full border-collapse text-sm">
                 <thead>
                   <tr className="bg-gray-50 text-gray-700 border-b border-gray-200 text-xs uppercase tracking-wider">
@@ -1736,11 +2526,20 @@ export default function StockCount({
                         item.manualQuantity !== null &&
                         !Number.isInteger(item.manualQuantity);
 
+                      const liveChange = liveStockChanges[item.sku];
+
                       return (
                         <tr
                           key={item.sku}
+                          ref={(el) => {
+                            rowRefs.current[item.sku] = el;
+                          }}
                           className={`transition-colors ${
-                            isMismatch
+                            liveChange ? 'border-l-4 border-l-amber-500' : ''
+                          } ${
+                            liveChange && !isMismatch
+                              ? 'bg-amber-50/70 hover:bg-amber-50'
+                              : isMismatch
                               ? 'bg-red-50/90 hover:bg-red-100/70'
                               : isTally
                               ? 'bg-emerald-50/30 hover:bg-emerald-50/50'
@@ -1759,6 +2558,22 @@ export default function StockCount({
                               <span className="text-xs font-mono text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
                                 {item.sku}
                               </span>
+                              {liveChange && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-full">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                  {liveChange.isNewSku
+                                    ? `New SKU (${liveChange.updatedAt})`
+                                    : `Updated ${liveChange.previousQty}→${liveChange.newQty} (${liveChange.updatedAt})`}
+                                  <button
+                                    type="button"
+                                    onClick={() => dismissLiveChange(item.sku)}
+                                    className="ml-0.5 hover:text-amber-700"
+                                    title="Mark reviewed / dismiss badge"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </span>
+                              )}
                               {!item.hasHistoryOnDate && (
                                 <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
                                   No transactions before this date
@@ -1810,12 +2625,27 @@ export default function StockCount({
 
                           {/* Locked System Quantity */}
                           <td
-                            className="px-3 py-2.5 border-r border-gray-200 text-center bg-gray-50/60 select-all"
-                            title="System data — read-only"
+                            className={`px-3 py-2.5 border-r border-gray-200 text-center select-all ${
+                              liveChange ? 'bg-amber-100/70' : 'bg-gray-50/60'
+                            }`}
+                            title={
+                              liveChange
+                                ? `Updated live from ${liveChange.previousQty} to ${liveChange.newQty} at ${liveChange.updatedAt}`
+                                : 'System data — read-only'
+                            }
                           >
-                            <span className="inline-block font-bold text-gray-800 text-base tabular-nums">
+                            <span
+                              className={`inline-block font-bold text-base tabular-nums ${
+                                liveChange ? 'text-amber-900' : 'text-gray-800'
+                              }`}
+                            >
                               {item.systemQuantity}
                             </span>
+                            {liveChange && !liveChange.isNewSku && (
+                              <div className="text-[10px] font-semibold text-amber-800 leading-tight mt-0.5">
+                                was {liveChange.previousQty}
+                              </div>
+                            )}
                           </td>
 
                           {/* Editable Manual Count */}
@@ -2126,7 +2956,7 @@ export default function StockCount({
                     </span>
                   )}
                 </div>
-                {canApprove && (
+                {canApprove && !isLockedForUser && (
                   <button
                     type="button"
                     disabled={savingDefaultSlot === 'verified_by'}
@@ -2148,8 +2978,8 @@ export default function StockCount({
                   setIsDirty(true);
                   setSavedBanner(null);
                 }}
-                disabled={!canApprove}
-                disabledHint="Admin/Dev only"
+                disabled={!canApprove || isLockedForUser}
+                disabledHint={isLockedForUser ? 'Locked after approval' : 'Authorized verifier only'}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -2159,14 +2989,14 @@ export default function StockCount({
                     type="text"
                     maxLength={255}
                     value={verifiedByName}
-                    disabled={!canApprove}
+                    disabled={!canApprove || isLockedForUser}
                     onChange={(e) => {
                       setVerifiedByName(e.target.value);
                       if (e.target.value && !verifiedByDate) setVerifiedByDate(today);
                       setIsDirty(true);
                       setSavedBanner(null);
                     }}
-                    placeholder={canApprove ? 'Approver name' : 'Filled by Admin/Dev'}
+                    placeholder={canApprove ? 'Approver name' : 'Filled by authorized verifier'}
                     className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100 disabled:text-gray-500"
                   />
                 </div>
@@ -2175,7 +3005,7 @@ export default function StockCount({
                   <input
                     type="date"
                     value={verifiedByDate}
-                    disabled={!canApprove}
+                    disabled={!canApprove || isLockedForUser}
                     onChange={(e) => {
                       setVerifiedByDate(e.target.value);
                       setIsDirty(true);
@@ -2189,8 +3019,14 @@ export default function StockCount({
           </div>
 
           {/* Action Bar */}
-          <div className="sticky bottom-3 z-20 bg-white/95 backdrop-blur rounded-2xl border border-gray-200 shadow-lg p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="sticky bottom-2 sm:bottom-3 z-20 bg-white/95 backdrop-blur rounded-2xl border border-gray-200 shadow-lg p-3 sm:p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 sm:gap-3">
             <div data-tour="action-bar-save" className="flex flex-wrap items-center gap-2">
+              {isLockedForUser && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold">
+                  <Lock className="w-4 h-4" />
+                  Locked (Verified &amp; Approved)
+                </span>
+              )}
               {!isLockedForUser && (
                 <>
                   <button
@@ -2213,7 +3049,7 @@ export default function StockCount({
                   </button>
                 </>
               )}
-              {canApprove && (
+              {canApprove && !isLockedForUser && (
                 <button
                   type="button"
                   disabled={saving || items.length === 0}

@@ -269,19 +269,19 @@ export default function UnresolvedOrders() {
         <div className="space-y-4">
             {/* Toast */}
             {toast && (
-                <div className={`fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl shadow-xl text-sm font-medium border transition-all
+                <div className={`fixed top-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl text-sm font-medium border transition-all
                     ${toast.type === 'success'
                         ? 'bg-green-50 border-green-200 text-green-800'
                         : 'bg-red-50 border-red-200 text-red-800'}`}>
                     {toast.type === 'success'
                         ? <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0" />
                         : <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0" />}
-                    {toast.msg}
+                    <span className="break-words">{toast.msg}</span>
                 </div>
             )}
 
             {/* Header row */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                 <div className="flex items-center gap-2">
                     <ShieldAlert className="w-5 h-5 text-amber-600" />
                     <span className="font-semibold text-gray-800">

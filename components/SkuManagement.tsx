@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSession } from 'next-auth/react';
 import { Plus, Trash2, Box, Layers, RefreshCw, Eye, EyeOff, Edit2, Save, X, Bell, BellOff } from 'lucide-react';
 import { fetchWithRole } from '@/lib/utils/fetchWithRole';
+import { readUrlParam, updateUrlParams } from '@/lib/utils/urlState';
 
 interface SingleSku {
     id: number;
@@ -30,7 +31,19 @@ interface ComboSku {
 
 export default function SkuManagement() {
     const { data: session } = useSession();
-    const [activeTab, setActiveTab] = useState<'single' | 'combo'>('single');
+    const [activeTab, setActiveTabState] = useState<'single' | 'combo'>(() => {
+        const fromUrl = readUrlParam('skuTab');
+        return fromUrl === 'combo' ? 'combo' : 'single';
+    });
+
+    const setActiveTab = (tab: 'single' | 'combo') => {
+        setActiveTabState(tab);
+        updateUrlParams({ skuTab: tab }, 'replace');
+    };
+
+    useEffect(() => {
+        updateUrlParams({ skuTab: activeTab }, 'replace');
+    }, [activeTab]);
     const [singleSkus, setSingleSkus] = useState<SingleSku[]>([]);
     const [comboSkus, setComboSkus] = useState<ComboSku[]>([]);
     const [loading, setLoading] = useState(false);
@@ -927,16 +940,16 @@ export default function SkuManagement() {
 
             {/* Edit Combo SKU Modal */}
             {editingComboSku && (
-                <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-8">
+                <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+                    <div className="flex flex-col max-h-[92dvh] bg-white rounded-t-2xl sm:rounded-xl shadow-2xl border border-gray-200 w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
                         {/* Modal Header */}
-                        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-gray-50/80">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-blue-100 text-blue-700 rounded-lg">
+                        <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-gray-200 bg-gray-50/80">
+                            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                                <div className="p-2 bg-blue-100 text-blue-700 rounded-lg shrink-0">
                                     <Layers size={20} />
                                 </div>
-                                <div>
-                                    <h3 className="text-lg font-bold text-gray-900">
+                                <div className="min-w-0">
+                                    <h3 className="text-base sm:text-lg font-bold text-gray-900 truncate">
                                         Edit Combo SKU: <span className="font-mono text-blue-600">{editingComboSku.sku}</span>
                                     </h3>
                                     <p className="text-xs text-gray-500">Edit components content, stock thresholds, and details</p>
@@ -946,14 +959,14 @@ export default function SkuManagement() {
                                 type="button"
                                 onClick={closeEditComboModal}
                                 disabled={modalLoading}
-                                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+                                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors shrink-0"
                             >
                                 <X size={20} />
                             </button>
                         </div>
 
                         {/* Modal Body */}
-                        <form onSubmit={handleSaveComboModal} className="p-6 space-y-5 max-h-[calc(85vh-120px)] overflow-y-auto">
+                        <form onSubmit={handleSaveComboModal} className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 min-h-0 overflow-y-auto">
                             {modalError && (
                                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
                                     {modalError}
@@ -961,7 +974,7 @@ export default function SkuManagement() {
                             )}
 
                             {/* SKU Code & WC Product ID Badges */}
-                            <div className="grid grid-cols-2 gap-4 bg-blue-50/50 p-3 rounded-lg border border-blue-100 text-sm">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 bg-blue-50/50 p-3 rounded-lg border border-blue-100 text-sm">
                                 <div>
                                     <span className="text-xs text-gray-500 font-medium block">SKU Code (Read-only)</span>
                                     <span className="font-semibold text-gray-900 font-mono">{editingComboSku.sku}</span>

@@ -1267,32 +1267,32 @@ export default function StockForecasting({ onNavigateToProcurement }: StockForec
       {/* Global Interactive Info Modal */}
       {activeInfo && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in"
           onClick={() => setActiveInfoKey(null)}
         >
           <div
-            className="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl border border-gray-100 relative animate-in zoom-in-95 duration-150 overflow-hidden"
+            className="flex flex-col max-h-[90dvh] bg-white rounded-2xl sm:rounded-3xl max-w-xl w-full p-4 sm:p-6 shadow-2xl border border-gray-100 relative animate-in zoom-in-95 duration-150 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex items-start justify-between gap-4">
-              <div>
+            <div className="flex items-start justify-between gap-3 shrink-0">
+              <div className="min-w-0">
                 <span className="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 mb-2">
                   {activeInfo.badge}
                 </span>
-                <h3 className="text-xl sm:text-2xl font-bold text-gray-900">{activeInfo.title}</h3>
-                <p className="text-sm text-gray-500 mt-0.5">{activeInfo.tagline}</p>
+                <h3 className="text-lg sm:text-2xl font-bold text-gray-900 leading-snug">{activeInfo.title}</h3>
+                <p className="text-xs sm:text-sm text-gray-500 mt-0.5">{activeInfo.tagline}</p>
               </div>
               <button
                 onClick={() => setActiveInfoKey(null)}
-                className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition"
+                className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition shrink-0"
                 title="Close"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="mt-6 space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+            <div className="mt-4 sm:mt-6 space-y-4 flex-1 min-h-0 overflow-y-auto pr-1">
               {/* What It Is */}
               <div>
                 <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">

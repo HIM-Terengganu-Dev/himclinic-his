@@ -562,6 +562,7 @@ function deriveComboPreviousStock(update: any, logEntry: WcWebhookLogEntry, comb
 }
 
 import { AccessTabKey, getDefaultAllowedTabs } from '@/lib/auth/permissions';
+import { readUrlParam, updateUrlParams } from '@/lib/utils/urlState';
 
 type TabType = 'manual' | 'orders';
 
@@ -584,13 +585,27 @@ export default function ActivityLog({
     const canViewOrders = effectiveTabs.includes('activity:orders');
     const defaultTab: TabType = canViewManual ? 'manual' : 'orders';
 
-    const [activeTab, setActiveTab] = useState<TabType>(defaultTab);
+    const [activeTab, setActiveTabState] = useState<TabType>(() => {
+        const fromUrl = readUrlParam('logTab');
+        if (fromUrl === 'orders' && canViewOrders) return 'orders';
+        if (fromUrl === 'manual' && canViewManual) return 'manual';
+        return defaultTab;
+    });
+
+    const setActiveTab = (tab: TabType) => {
+        setActiveTabState(tab);
+        updateUrlParams({ logTab: tab }, 'replace');
+    };
 
     useEffect(() => {
         if (activeTab === 'manual' && !canViewManual && canViewOrders) {
-            setActiveTab('orders');
+            setActiveTabState('orders');
+            updateUrlParams({ logTab: 'orders' }, 'replace');
         } else if (activeTab === 'orders' && !canViewOrders && canViewManual) {
-            setActiveTab('manual');
+            setActiveTabState('manual');
+            updateUrlParams({ logTab: 'manual' }, 'replace');
+        } else {
+            updateUrlParams({ logTab: activeTab }, 'replace');
         }
     }, [activeTab, canViewManual, canViewOrders]);
     const [logs, setLogs] = useState<ActivityLogEntry[]>([]);

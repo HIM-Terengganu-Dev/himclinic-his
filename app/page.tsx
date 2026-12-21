@@ -15,15 +15,60 @@ import TestEnvironment from '@/components/TestEnvironment';
 import { InventoryStock, ComboAvailability } from '@/types/inventory';
 import {
   AccessTabKey,
+  MAIN_TAB_KEYS_MAP,
   MainTabKey,
   canAccessMainTab,
   getFirstAllowedMainTab,
   resolveEffectivePermissions,
 } from '@/lib/auth/permissions';
+import { readUrlParam, updateUrlParams } from '@/lib/utils/urlState';
+
+const VALID_MAIN_TABS = Object.keys(MAIN_TAB_KEYS_MAP) as MainTabKey[];
+
+function isValidMainTab(val: string | null): val is MainTabKey {
+  return val !== null && (VALID_MAIN_TABS as string[]).includes(val);
+}
 
 export default function Home() {
   const { data: session, status } = useSession();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'forecasting' | 'procurement' | 'return-refund' | 'stock-count' | 'activity' | 'admin' | 'test'>('dashboard');
+  const [activeTab, setActiveTabState] = useState<MainTabKey>('dashboard');
+  const [urlHydrated, setUrlHydrated] = useState(false);
+
+  const setActiveTab = (tab: MainTabKey, mode: 'push' | 'replace' = 'push') => {
+    setActiveTabState(tab);
+    updateUrlParams(
+      {
+        tab,
+        // Clear unrelated sub-tab params when switching top-level tabs
+        section: tab === 'admin' ? undefined : null,
+        skuTab: tab === 'admin' ? undefined : null,
+        logTab: tab === 'activity' ? undefined : null,
+        scView: tab === 'stock-count' ? undefined : null,
+        scSession: tab === 'stock-count' ? undefined : null,
+      },
+      mode
+    );
+  };
+
+  // Restore active tab from URL on mount & listen to browser back/forward
+  useEffect(() => {
+    const initialTab = readUrlParam('tab');
+    if (isValidMainTab(initialTab)) {
+      setActiveTabState(initialTab);
+    }
+    setUrlHydrated(true);
+
+    const handlePopState = () => {
+      const nextTab = readUrlParam('tab');
+      if (isValidMainTab(nextTab)) {
+        setActiveTabState(nextTab);
+      } else {
+        setActiveTabState('dashboard');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
   const [switchedRole, setSwitchedRole] = useState<string | null>(null);
   const [showRoleMenu, setShowRoleMenu] = useState(false);
   const roleMenuRef = useRef<HTMLDivElement>(null);
@@ -190,15 +235,28 @@ export default function Home() {
 
   // Ensure activeTab always points to a tab the user is allowed to access
   useEffect(() => {
-    if (status !== 'authenticated') return;
+    if (status !== 'authenticated' || !urlHydrated) return;
     if (!canAccessMainTab(allowedTabs, activeTab) && firstAllowedTab) {
-      setActiveTab(firstAllowedTab);
+      setActiveTabState(firstAllowedTab);
+      updateUrlParams(
+        {
+          tab: firstAllowedTab,
+          section: firstAllowedTab === 'admin' ? undefined : null,
+          skuTab: firstAllowedTab === 'admin' ? undefined : null,
+          logTab: firstAllowedTab === 'activity' ? undefined : null,
+          scView: firstAllowedTab === 'stock-count' ? undefined : null,
+          scSession: firstAllowedTab === 'stock-count' ? undefined : null,
+        },
+        'replace'
+      );
+    } else if (canAccessMainTab(allowedTabs, activeTab)) {
+      updateUrlParams({ tab: activeTab }, 'replace');
     }
-  }, [status, allowedTabs, activeTab, firstAllowedTab]);
+  }, [status, urlHydrated, allowedTabs, activeTab, firstAllowedTab]);
 
   // No redirects needed - SKU management is now in Admin Access tab
 
-  if (status === 'loading') {
+  if (status === 'loading' || (status === 'authenticated' && !urlHydrated)) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
@@ -218,9 +276,9 @@ export default function Home() {
     <div className="min-h-screen" style={{ backgroundColor: '#EEEEEE' }}>
       {/* Refresh Notification Toast */}
       {showRefreshNotification && (
-        <div className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 animate-pulse">
-          <div className="bg-green-500 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-2 border border-green-600">
-            <CheckCircle className="w-5 h-5" />
+        <div className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 animate-pulse w-max max-w-[calc(100vw-2rem)]">
+          <div className="bg-green-500 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-2 border border-green-600 text-sm">
+            <CheckCircle className="w-5 h-5 shrink-0" />
             <span className="font-medium">Data refreshed successfully!</span>
           </div>
         </div>
@@ -228,38 +286,39 @@ export default function Home() {
 
       {/* Header */}
       <header className="bg-white shadow-md sticky top-0 z-50 backdrop-blur-md bg-white/90">
-        <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 bg-gradient-to-tr from-blue-600 to-cyan-500 rounded-lg flex items-center justify-center shadow-md">
-                <Package className="text-white w-6 h-6" />
+        <div className="max-w-7xl mx-auto px-3 py-3 sm:px-6 sm:py-4 lg:px-8">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-gradient-to-tr from-blue-600 to-cyan-500 rounded-lg flex items-center justify-center shadow-md shrink-0">
+                <Package className="text-white w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <div>
-                <h1 className="text-2xl font-bold text-gray-900 leading-none">
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-2xl font-bold text-gray-900 leading-none truncate">
                   HIM Clinic
                 </h1>
-                <p className="text-xs text-gray-500 mt-1 font-medium bg-gray-100 px-2 py-0.5 rounded-full inline-block">
+                <p className="text-[11px] sm:text-xs text-gray-500 mt-1 font-medium bg-gray-100 px-2 py-0.5 rounded-full inline-block">
                   Inventory System
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 sm:gap-4 shrink-0">
               <div className="hidden md:flex items-center gap-2 mr-4 text-sm text-gray-600 bg-gray-50 px-3 py-1.5 rounded-full border border-gray-100">
                 <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
                 Live Connection
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 sm:gap-3">
                 <button
                   onClick={handleRefresh}
                   className="p-2 bg-white border border-gray-200 text-gray-600 rounded-lg hover:bg-gray-50 hover:text-blue-600 transition-colors shadow-sm"
                   disabled={loading}
+                  aria-label="Refresh data"
                 >
-                  <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 sm:w-5 sm:h-5 ${loading ? 'animate-spin' : ''}`} />
                 </button>
 
-                <div className="h-8 w-px bg-gray-200 mx-1"></div>
+                <div className="h-7 sm:h-8 w-px bg-gray-200 mx-0.5 sm:mx-1"></div>
 
                 {/* User Profile Dropdown */}
                 <div className="relative" ref={userMenuRef}>
@@ -282,7 +341,7 @@ export default function Home() {
 
                   {/* Dropdown Menu */}
                   {showUserMenu && (
-                    <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50">
+                    <div className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-1.5rem)] bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50">
                       {/* User Info */}
                       <div className="px-4 py-3 border-b border-gray-100">
                         <p className="text-sm font-semibold text-gray-900">
@@ -365,16 +424,16 @@ export default function Home() {
       </header>
 
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto px-2 py-4 sm:px-6 sm:py-8 lg:px-8">
 
         {/* Navigation Tabs */}
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden mb-8">
-          <div className="border-b border-gray-200 overflow-x-auto">
+        <div className="bg-white rounded-xl sm:rounded-2xl shadow-sm border border-gray-200 overflow-hidden mb-6 sm:mb-8">
+          <div className="border-b border-gray-200 overflow-x-auto overscroll-x-contain">
             <nav className="flex min-w-max">
               {canViewDashboard && (
                 <button
                   onClick={() => setActiveTab('dashboard')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'dashboard'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'dashboard'
                     ? 'text-blue-600 bg-blue-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -389,7 +448,7 @@ export default function Home() {
               {canViewForecasting && (
                 <button
                   onClick={() => setActiveTab('forecasting')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'forecasting'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'forecasting'
                     ? 'text-blue-600 bg-blue-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -404,7 +463,7 @@ export default function Home() {
               {canViewProcurement && (
                 <button
                   onClick={() => setActiveTab('procurement')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'procurement'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'procurement'
                     ? 'text-blue-600 bg-blue-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -419,7 +478,7 @@ export default function Home() {
               {canViewReturnRefund && (
                 <button
                   onClick={() => setActiveTab('return-refund')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'return-refund'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'return-refund'
                     ? 'text-orange-600 bg-orange-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -434,7 +493,7 @@ export default function Home() {
               {canViewStockCount && (
                 <button
                   onClick={() => setActiveTab('stock-count')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'stock-count'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'stock-count'
                     ? 'text-blue-600 bg-blue-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -448,7 +507,7 @@ export default function Home() {
               {canViewActivity && (
                 <button
                   onClick={() => setActiveTab('activity')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'activity'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'activity'
                     ? 'text-blue-600 bg-blue-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -462,7 +521,7 @@ export default function Home() {
               {canViewAdmin && (
                 <button
                   onClick={() => setActiveTab('admin')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'admin'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'admin'
                     ? 'text-purple-600 bg-purple-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -476,7 +535,7 @@ export default function Home() {
               {canViewTest && (
                 <button
                   onClick={() => setActiveTab('test')}
-                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'test'
+                  className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-3 sm:px-6 sm:py-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all relative ${activeTab === 'test'
                     ? 'text-purple-600 bg-purple-50/50'
                     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
                     }`}
@@ -490,7 +549,7 @@ export default function Home() {
             </nav>
           </div>
 
-          <div className="p-6 md:p-8 bg-gray-50/30 min-h-[500px]">
+          <div className="p-3 sm:p-6 md:p-8 bg-gray-50/30 min-h-[500px]">
             {!firstAllowedTab && (
               <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-10 text-center max-w-lg mx-auto my-8">
                 <Shield className="w-14 h-14 text-gray-400 mx-auto mb-4" />

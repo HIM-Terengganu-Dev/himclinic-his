@@ -8,8 +8,15 @@ import SkuManagement from './SkuManagement';
 import LowStockAlerts from './LowStockAlerts';
 import UnresolvedOrders from './UnresolvedOrders';
 import { AccessTabKey, getDefaultAllowedTabs } from '@/lib/auth/permissions';
+import { readUrlParam, updateUrlParams } from '@/lib/utils/urlState';
 
 type AdminSection = 'users' | 'skus' | 'low-stock' | 'unresolved-orders';
+
+const VALID_SECTIONS: AdminSection[] = ['users', 'skus', 'low-stock', 'unresolved-orders'];
+
+function isValidSection(val: string | null): val is AdminSection {
+  return val !== null && (VALID_SECTIONS as string[]).includes(val);
+}
 
 interface AdminAccessProps {
   allowedTabs?: AccessTabKey[];
@@ -37,7 +44,22 @@ export default function AdminAccess({ allowedTabs }: AdminAccessProps) {
     return null;
   }, [canUsers, canSkus, canLowStock, canUnresolved]);
 
-  const [activeSection, setActiveSection] = useState<AdminSection>(firstAllowedSection || 'users');
+  const [activeSection, setActiveSectionState] = useState<AdminSection>(() => {
+    const fromUrl = readUrlParam('section');
+    if (isValidSection(fromUrl)) return fromUrl;
+    return firstAllowedSection || 'users';
+  });
+
+  const setActiveSection = (section: AdminSection) => {
+    setActiveSectionState(section);
+    updateUrlParams(
+      {
+        section,
+        skuTab: section === 'skus' ? undefined : null,
+      },
+      'replace'
+    );
+  };
 
   useEffect(() => {
     const isAllowed =
@@ -46,7 +68,16 @@ export default function AdminAccess({ allowedTabs }: AdminAccessProps) {
       (activeSection === 'low-stock' && canLowStock) ||
       (activeSection === 'unresolved-orders' && canUnresolved);
     if (!isAllowed && firstAllowedSection) {
-      setActiveSection(firstAllowedSection);
+      setActiveSectionState(firstAllowedSection);
+      updateUrlParams(
+        {
+          section: firstAllowedSection,
+          skuTab: firstAllowedSection === 'skus' ? undefined : null,
+        },
+        'replace'
+      );
+    } else if (isAllowed) {
+      updateUrlParams({ section: activeSection }, 'replace');
     }
   }, [activeSection, canUsers, canSkus, canLowStock, canUnresolved, firstAllowedSection]);
 

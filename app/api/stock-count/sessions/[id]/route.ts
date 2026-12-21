@@ -80,12 +80,12 @@ export async function PUT(
       return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
     }
 
-    // Audit integrity: once approved, only users with verify permission may modify the record
-    if (existing.status === 'approved' && !canApprove) {
+    // Audit integrity: once Verified & Approved, nobody (including Admin/Dev) may modify it
+    if (existing.status === 'approved') {
       return NextResponse.json(
         {
           success: false,
-          error: 'This record is Verified & Approved and you do not have permission to modify it.',
+          error: 'This record is Verified & Approved and is permanently locked against editing.',
         },
         { status: 403 }
       );
@@ -226,7 +226,7 @@ export async function PUT(
     await logActivity({
       userId: session.user.id,
       action:
-        updated.status === 'approved' && existing.status !== 'approved'
+        updated.status === 'approved'
           ? 'stock_count_approved'
           : 'stock_count_updated',
       entityType: 'stock_count',
@@ -278,6 +278,17 @@ export async function DELETE(
     const existing = await getStockCountSessionById(id);
     if (!existing) {
       return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
+    }
+
+    // Audit integrity: once Verified & Approved, nobody (including Admin/Dev) may delete it
+    if (existing.status === 'approved') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'This record is Verified & Approved and cannot be deleted.',
+        },
+        { status: 403 }
+      );
     }
 
     const isOwnerDraft = existing.status === 'draft' && existing.createdBy === session.user.id;

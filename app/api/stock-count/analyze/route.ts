@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { forbiddenResponse, getEffectiveRole, requireTabAccess, unauthorizedResponse } from '@/lib/auth/middleware';
+import { forbiddenResponse, requireTabAccess, unauthorizedResponse } from '@/lib/auth/middleware';
 import {
   getStockCountSessionById,
   getStockSnapshotByDate,
@@ -89,20 +89,17 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const effectiveRole = getEffectiveRole(session, req);
-    const canApprove = effectiveRole === 'admin' || effectiveRole === 'dev';
-
     const report = await analyzeStockCountAnomalies({
       auditDate,
       items,
       useAi: body.useAi !== false,
     });
 
-    // Only persist analysis onto a session if dates match AND non-admins cannot mutate approved sessions
+    // Only persist analysis onto a session if dates match AND record is not Verified & Approved
     if (
       existingSession &&
       existingSession.auditDate === auditDate &&
-      (existingSession.status !== 'approved' || canApprove)
+      existingSession.status !== 'approved'
     ) {
       await saveSessionAiAnalysis(existingSession.id, report).catch(() => {});
     }
