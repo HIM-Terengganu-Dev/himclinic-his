@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getLowStockEmailSettings, updateLowStockEmailSettings } from '@/lib/db/queries';
 
 export async function GET(req: NextRequest) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:low-stock'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const settings = await getLowStockEmailSettings();
         return NextResponse.json({ success: true, settings });
@@ -19,10 +18,9 @@ export async function GET(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:low-stock'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const body = await req.json();
         const { enabled, recipientEmail, senderEmail, emailSubject, emailBody } = body;

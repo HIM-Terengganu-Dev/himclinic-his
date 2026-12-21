@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getEffectiveRole, requireAuth, unauthorizedResponse } from '@/lib/auth/middleware';
+import {
+  canSessionVerifyStockCount,
+  forbiddenResponse,
+  requireTabAccess,
+  unauthorizedResponse,
+} from '@/lib/auth/middleware';
 import { createStockCountSession, listStockCountSessions } from '@/lib/db/queries_stock_count';
 import { logActivity } from '@/lib/db/queries';
 import {
@@ -16,8 +21,9 @@ export const revalidate = 0;
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:history', 'stock-count:form'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const { searchParams } = new URL(req.url);
     const limit = Number(searchParams.get('limit') || 50);
@@ -35,11 +41,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:form'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
-    const effectiveRole = getEffectiveRole(session, req);
-    const canApprove = effectiveRole === 'admin' || effectiveRole === 'dev';
+    const canApprove = canSessionVerifyStockCount(session, req);
 
     const body = await req.json();
     const auditDate = body.auditDate;
@@ -66,7 +72,7 @@ export async function POST(req: NextRequest) {
 
     if (status === 'approved' && !canApprove) {
       return NextResponse.json(
-        { success: false, error: 'Only Admin/Dev can mark this form as Verified & Approved.' },
+        { success: false, error: 'You do not have permission to mark this form as Verified & Approved.' },
         { status: 403 }
       );
     }

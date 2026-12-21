@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getEffectiveRole, requireAuth, unauthorizedResponse } from '@/lib/auth/middleware';
+import { forbiddenResponse, getEffectiveRole, requireTabAccess, unauthorizedResponse } from '@/lib/auth/middleware';
 import {
   getStockCountSessionById,
   getStockSnapshotByDate,
@@ -14,8 +14,9 @@ export const revalidate = 0;
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:form'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const body = await req.json();
     const auditDate = body.auditDate;

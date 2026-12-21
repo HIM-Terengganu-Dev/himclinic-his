@@ -16,12 +16,21 @@ export async function createUser(user: {
     email: string;
     name: string;
     role?: string;
+    allowedTabs?: string[];
+    canVerifyStockCount?: boolean;
 }) {
+    const role = user.role || 'user';
     const result = await query(
-        `INSERT INTO "his_db".users (email, name, role)
-     VALUES ($1, $2, $3)
+        `INSERT INTO "his_db".users (email, name, role, allowed_tabs, can_verify_stock_count)
+     VALUES ($1, $2, $3, $4::jsonb, $5)
      RETURNING *`,
-        [user.email, user.name, user.role || 'user']
+        [
+            user.email,
+            user.name,
+            role,
+            user.allowedTabs !== undefined ? JSON.stringify(user.allowedTabs) : null,
+            user.canVerifyStockCount ?? (role === 'admin' || role === 'dev'),
+        ]
     );
     return result.rows[0];
 }
@@ -35,7 +44,7 @@ export async function updateLastLogin(id: number) {
 
 export async function getAllUsers() {
     const result = await query(
-        'SELECT id, email, name, role, last_login, created_at FROM "his_db".users ORDER BY created_at DESC'
+        'SELECT id, email, name, role, allowed_tabs, can_verify_stock_count, last_login, created_at FROM "his_db".users ORDER BY created_at DESC'
     );
     return result.rows;
 }
@@ -51,6 +60,8 @@ export async function getUserById(id: number) {
 export async function updateUser(id: number, updates: {
     name?: string;
     role?: string;
+    allowedTabs?: string[];
+    canVerifyStockCount?: boolean;
 }) {
     const fields: string[] = [];
     const values: any[] = [];
@@ -63,6 +74,14 @@ export async function updateUser(id: number, updates: {
     if (updates.role !== undefined) {
         fields.push(`role = $${paramIndex++}`);
         values.push(updates.role);
+    }
+    if (updates.allowedTabs !== undefined) {
+        fields.push(`allowed_tabs = $${paramIndex++}::jsonb`);
+        values.push(JSON.stringify(updates.allowedTabs));
+    }
+    if (updates.canVerifyStockCount !== undefined) {
+        fields.push(`can_verify_stock_count = $${paramIndex++}`);
+        values.push(updates.canVerifyStockCount);
     }
 
     if (fields.length === 0) {

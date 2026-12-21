@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, unauthorizedResponse } from '@/lib/auth/middleware';
+import { forbiddenResponse, requireTabAccess, unauthorizedResponse } from '@/lib/auth/middleware';
 import { getStockSnapshotByDate } from '@/lib/db/queries_stock_count';
 import { getTodayDateGMT8, isValidIsoDate } from '@/lib/utils/stockCount';
 
@@ -8,8 +8,9 @@ export const revalidate = 0;
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:form', 'stock-count:history'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const { searchParams } = new URL(req.url);
     const dateParam = searchParams.get('date') || getTodayDateGMT8();

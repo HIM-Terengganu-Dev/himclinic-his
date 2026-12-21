@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import wooCommerce from '@/lib/services/woocommerce';
 
 export const runtime = 'nodejs';
@@ -7,10 +7,9 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:unresolved-orders'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const body = await req.json();
         const { orderIds } = body;

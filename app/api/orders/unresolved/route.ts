@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getUnresolvedOrders } from '@/lib/db/queries';
 
 /**
@@ -12,10 +12,9 @@ import { getSandboxOrders } from '@/lib/sandbox/sandboxOrders';
 
 export async function GET(req: NextRequest) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:unresolved-orders'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const isSandbox = req.headers.get('x-sandbox-mode') === 'true' || req.nextUrl.searchParams.get('sandbox') === 'true';
         if (isSandbox) {

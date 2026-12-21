@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getForecastingData } from '@/lib/db/queries';
 
 export const dynamic = 'force-dynamic';
@@ -7,10 +7,9 @@ export const revalidate = 0;
 
 export async function GET(req: NextRequest) {
     try {
-        const session = await requireAuth();
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['forecasting'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const { searchParams } = new URL(req.url);
         const windowDays = searchParams.get('windowDays') ? parseInt(searchParams.get('windowDays')!, 10) : 30;

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getComboSkuByCode, getDummyComboSkus } from '@/lib/db/queries';
 
 export const dynamic = 'force-dynamic';
@@ -9,15 +9,9 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET(request: NextRequest) {
     try {
-        const session = await requireAuth();
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
-
-        // Only allow dev role to use test endpoint
-        if (session.user?.role !== 'dev') {
-            return NextResponse.json({ error: 'Forbidden: Dev access required' }, { status: 403 });
-        }
+        const { session, allowed } = await requireTabAccess(['test'], request);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const sku = request.nextUrl.searchParams.get('sku');
         if (!sku) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getUnresolvedOrders, resolveOrderManually } from '@/lib/db/queries';
 import wooCommerce from '@/lib/services/woocommerce';
 
@@ -27,10 +27,9 @@ export async function POST(req: NextRequest) {
 
         let userId: number | null = null;
         if (!isCronAuthorized) {
-            const session = await requireAdminOrDev(req);
-            if (!session) {
-                return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-            }
+            const { session, allowed } = await requireTabAccess(['admin:unresolved-orders'], req);
+            if (!session) return unauthorizedResponse();
+            if (!allowed) return forbiddenResponse();
             userId = (session.user as any)?.id ?? null;
         }
 

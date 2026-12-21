@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getSkusWithLowStock, getLowStockEmailSettings } from '@/lib/db/queries';
 
 export async function GET(req: NextRequest) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:low-stock'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const lowStockSkus = await getSkusWithLowStock();
         return NextResponse.json({ success: true, lowStockSkus });

@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getEffectiveRole, requireAuth, unauthorizedResponse } from '@/lib/auth/middleware';
+import {
+  canSessionVerifyStockCount,
+  forbiddenResponse,
+  requireTabAccess,
+  unauthorizedResponse,
+} from '@/lib/auth/middleware';
 import {
   getStockCountDefaultsForUser,
   upsertStockCountDefault,
@@ -11,10 +16,11 @@ import { StockCountDefaultSlot } from '@/types/stockCount';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:form', 'stock-count:history'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const defaults = await getStockCountDefaultsForUser(session.user.id);
     return NextResponse.json({ success: true, defaults });
@@ -29,11 +35,11 @@ export async function GET() {
 
 export async function PUT(req: NextRequest) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:form'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
-    const effectiveRole = getEffectiveRole(session, req);
-    const canApprove = effectiveRole === 'admin' || effectiveRole === 'dev';
+    const canApprove = canSessionVerifyStockCount(session, req);
 
     const body = await req.json();
     const roleSlot = body.roleSlot as StockCountDefaultSlot;
@@ -47,7 +53,7 @@ export async function PUT(req: NextRequest) {
 
     if (roleSlot === 'verified_by' && !canApprove) {
       return NextResponse.json(
-        { success: false, error: 'Only Admin/Dev can save Verified & Approved By defaults.' },
+        { success: false, error: 'You do not have permission to save Verified & Approved By defaults.' },
         { status: 403 }
       );
     }

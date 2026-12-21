@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev, requireAuth } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { createComboSku, getSingleSkuByCode, getAllComboSkusAdmin, createSingleSku, getCurrentStockState, deleteComboSku } from '@/lib/db/queries';
 import { logActivity } from '@/lib/db/queries';
 import { createProduct, deleteProduct, updateProductStock } from '@/lib/services/woocommerce';
 
 export async function GET(req: NextRequest) {
     try {
-        const session = await requireAuth();
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(
+            ['admin:skus', 'procurement', 'return-refund', 'dashboard', 'stock-count:form', 'forecasting'],
+            req
+        );
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const skus = await getAllComboSkusAdmin();
         return NextResponse.json({ skus });
@@ -21,10 +23,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:skus'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const body = await req.json();
         const { sku, name, description, components } = body;

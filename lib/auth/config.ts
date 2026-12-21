@@ -1,6 +1,7 @@
 import GoogleProvider from 'next-auth/providers/google';
 import type { NextAuthOptions } from 'next-auth';
 import { getUserByEmail, updateLastLogin } from '@/lib/db/queries';
+import { AccessTabKey, resolveStoredPermissions } from '@/lib/auth/permissions';
 
 export const authOptions: NextAuthOptions = {
     providers: [
@@ -44,8 +45,11 @@ export const authOptions: NextAuthOptions = {
                 try {
                     const dbUser = await getUserByEmail(session.user.email);
                     if (dbUser) {
+                        const perms = resolveStoredPermissions(dbUser);
                         session.user.id = dbUser.id;
-                        session.user.role = dbUser.role; // 'admin' or 'user' from database
+                        session.user.role = dbUser.role; // 'admin', 'dev', or 'user' from database
+                        session.user.allowedTabs = perms.allowedTabs;
+                        session.user.canVerifyStockCount = perms.canVerifyStockCount;
                     }
                 } catch (error) {
                     console.error('Error fetching user for session:', error);
@@ -74,6 +78,8 @@ declare module 'next-auth' {
         user: {
             id: number;
             role: string;
+            allowedTabs: AccessTabKey[];
+            canVerifyStockCount: boolean;
             name?: string | null;
             email?: string | null;
             image?: string | null;

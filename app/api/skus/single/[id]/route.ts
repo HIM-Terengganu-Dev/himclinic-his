@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminOrDev } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { query } from '@/lib/db/connection';
 import { updateSingleSku, deleteSingleSku } from '@/lib/db/queries';
 import { logActivity } from '@/lib/db/queries';
@@ -10,10 +10,9 @@ export async function PUT(
     { params }: { params: { id: string } }
 ) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:skus'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const id = parseInt(params.id);
         if (isNaN(id)) {
@@ -90,10 +89,9 @@ export async function DELETE(
     { params }: { params: { id: string } }
 ) {
     try {
-        const session = await requireAdminOrDev(req);
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['admin:skus'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const id = parseInt(params.id);
         if (isNaN(id)) {

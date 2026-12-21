@@ -51,11 +51,14 @@ import {
 } from '@/lib/utils/stockCount';
 import { fetchWithRole } from '@/lib/utils/fetchWithRole';
 import { generateStockCountPdf } from '@/lib/pdf/stockCountPdf';
+import { AccessTabKey } from '@/lib/auth/permissions';
 
 interface StockCountProps {
   currentUserId?: number | null;
   currentUserName?: string | null;
   effectiveRole?: string;
+  allowedTabs?: AccessTabKey[];
+  canVerifyStockCount?: boolean;
 }
 
 type ViewMode = 'form' | 'history';
@@ -90,12 +93,31 @@ export default function StockCount({
   currentUserId = null,
   currentUserName,
   effectiveRole = 'user',
+  allowedTabs,
+  canVerifyStockCount,
 }: StockCountProps) {
-  const canApprove = effectiveRole === 'admin' || effectiveRole === 'dev';
+  const canApprove =
+    typeof canVerifyStockCount === 'boolean'
+      ? canVerifyStockCount
+      : effectiveRole === 'admin' || effectiveRole === 'dev';
+  const canViewForm = Array.isArray(allowedTabs)
+    ? allowedTabs.includes('stock-count:form')
+    : true;
+  const canViewHistory = Array.isArray(allowedTabs)
+    ? allowedTabs.includes('stock-count:history')
+    : true;
   const today = useMemo(() => getTodayDateGMT8(), []);
 
   // View & History
-  const [viewMode, setViewMode] = useState<ViewMode>('form');
+  const [viewMode, setViewMode] = useState<ViewMode>(canViewForm ? 'form' : 'history');
+
+  useEffect(() => {
+    if (viewMode === 'form' && !canViewForm && canViewHistory) {
+      setViewMode('history');
+    } else if (viewMode === 'history' && !canViewHistory && canViewForm) {
+      setViewMode('form');
+    }
+  }, [viewMode, canViewForm, canViewHistory]);
   const [historyList, setHistoryList] = useState<StockCountSession[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
@@ -384,6 +406,7 @@ export default function StockCount({
       await loadDefaults();
       if (!active) return;
       loadHistory();
+      if (!canViewForm) return;
       // Pull today's snapshot automatically
       setLoadingSnapshot(true);
       try {
@@ -1076,43 +1099,49 @@ export default function StockCount({
 
           <div className="flex flex-wrap items-center gap-2">
             <div data-tour="view-toggle" className="inline-flex rounded-xl bg-gray-100 p-1 max-w-full">
-              <button
-                type="button"
-                onClick={() => setViewMode('form')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
-                  viewMode === 'form'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <ClipboardCheck className="w-4 h-4" />
-                Audit Form
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode('history');
-                  loadHistory();
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
-                  viewMode === 'history'
-                    ? 'bg-white text-gray-900 shadow-sm'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <History className="w-4 h-4" />
-                History ({historyList.length})
-              </button>
+              {canViewForm && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('form')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
+                    viewMode === 'form'
+                      ? 'bg-white text-gray-900 shadow-sm'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <ClipboardCheck className="w-4 h-4" />
+                  Audit Form
+                </button>
+              )}
+              {canViewHistory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('history');
+                    loadHistory();
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition ${
+                    viewMode === 'history'
+                      ? 'bg-white text-gray-900 shadow-sm'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <History className="w-4 h-4" />
+                  History ({historyList.length})
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              data-tour="new-audit-btn"
-              onClick={handleStartNew}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-sm font-semibold text-gray-700 whitespace-nowrap transition"
-            >
-              <FilePlus2 className="w-4 h-4" />
-              New Audit
-            </button>
+            {canViewForm && (
+              <button
+                type="button"
+                data-tour="new-audit-btn"
+                onClick={handleStartNew}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-sm font-semibold text-gray-700 whitespace-nowrap transition"
+              >
+                <FilePlus2 className="w-4 h-4" />
+                New Audit
+              </button>
+            )}
             <button
               type="button"
               data-tour="guide-button"

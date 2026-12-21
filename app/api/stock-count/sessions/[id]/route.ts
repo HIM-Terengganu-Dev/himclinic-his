@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getEffectiveRole, requireAuth, unauthorizedResponse } from '@/lib/auth/middleware';
+import {
+  canSessionVerifyStockCount,
+  forbiddenResponse,
+  getEffectiveRole,
+  requireTabAccess,
+  unauthorizedResponse,
+} from '@/lib/auth/middleware';
 import {
   deleteStockCountSession,
   getStockCountSessionById,
@@ -25,12 +31,13 @@ function parseSessionId(raw: string): number | null {
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: { id: string } }
 ) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:history', 'stock-count:form'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const id = parseSessionId(context.params.id);
     if (!id) {
@@ -57,28 +64,28 @@ export async function PUT(
   context: { params: { id: string } }
 ) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:form', 'stock-count:history'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const id = parseSessionId(context.params.id);
     if (!id) {
       return NextResponse.json({ success: false, error: 'Invalid record ID.' }, { status: 400 });
     }
 
-    const effectiveRole = getEffectiveRole(session, req);
-    const canApprove = effectiveRole === 'admin' || effectiveRole === 'dev';
+    const canApprove = canSessionVerifyStockCount(session, req);
 
     const existing = await getStockCountSessionById(id);
     if (!existing) {
       return NextResponse.json({ success: false, error: 'Record not found.' }, { status: 404 });
     }
 
-    // Audit integrity: once approved, only Admin/Dev may modify the record
+    // Audit integrity: once approved, only users with verify permission may modify the record
     if (existing.status === 'approved' && !canApprove) {
       return NextResponse.json(
         {
           success: false,
-          error: 'This record is Verified & Approved and can only be modified by Admin/Dev.',
+          error: 'This record is Verified & Approved and you do not have permission to modify it.',
         },
         { status: 403 }
       );
@@ -109,7 +116,7 @@ export async function PUT(
 
     if (status === 'approved' && !canApprove) {
       return NextResponse.json(
-        { success: false, error: 'Only Admin/Dev can mark this form as Verified & Approved.' },
+        { success: false, error: 'You do not have permission to mark this form as Verified & Approved.' },
         { status: 403 }
       );
     }
@@ -255,8 +262,9 @@ export async function DELETE(
   context: { params: { id: string } }
 ) {
   try {
-    const session = await requireAuth();
+    const { session, allowed } = await requireTabAccess(['stock-count:history', 'stock-count:form'], req);
     if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
 
     const id = parseSessionId(context.params.id);
     if (!id) {
@@ -265,6 +273,7 @@ export async function DELETE(
 
     const effectiveRole = getEffectiveRole(session, req);
     const isAdminOrDev = effectiveRole === 'admin' || effectiveRole === 'dev';
+    const canApprove = canSessionVerifyStockCount(session, req);
 
     const existing = await getStockCountSessionById(id);
     if (!existing) {
@@ -272,9 +281,9 @@ export async function DELETE(
     }
 
     const isOwnerDraft = existing.status === 'draft' && existing.createdBy === session.user.id;
-    if (!isAdminOrDev && !isOwnerDraft) {
+    if (!isAdminOrDev && !canApprove && !isOwnerDraft) {
       return NextResponse.json(
-        { success: false, error: 'Only Admin/Dev can delete submitted or approved records.' },
+        { success: false, error: 'You do not have permission to delete submitted or approved records.' },
         { status: 403 }
       );
     }

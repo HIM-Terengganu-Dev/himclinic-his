@@ -13,6 +13,13 @@ import AdminAccess from '@/components/AdminAccess';
 import LoginPage from '@/components/LoginPage';
 import TestEnvironment from '@/components/TestEnvironment';
 import { InventoryStock, ComboAvailability } from '@/types/inventory';
+import {
+  AccessTabKey,
+  MainTabKey,
+  canAccessMainTab,
+  getFirstAllowedMainTab,
+  resolveEffectivePermissions,
+} from '@/lib/auth/permissions';
 
 export default function Home() {
   const { data: session, status } = useSession();
@@ -103,8 +110,9 @@ export default function Home() {
   useEffect(() => {
     const handleNavigate = (e: Event) => {
       const customEvent = e as CustomEvent;
-      if (customEvent.detail) {
-        setActiveTab(customEvent.detail);
+      const target = customEvent.detail as MainTabKey | undefined;
+      if (target) {
+        setActiveTab(target);
         // Scroll to top
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -158,11 +166,35 @@ export default function Home() {
     };
   }, [showUserMenu, showRoleMenu]);
 
-  // Get effective role (switched role for dev users, otherwise actual role)
-  const effectiveRole = (session?.user?.role === 'dev' && switchedRole) ? switchedRole : session?.user?.role;
-  const isAdmin = effectiveRole === 'admin';
-  const isDev = effectiveRole === 'dev';
+  // Get effective role & per-user access permissions
   const actualRole = session?.user?.role; // Keep track of actual role for dev users
+  const effectivePermissions = resolveEffectivePermissions({
+    actualRole,
+    switchedRole,
+    allowedTabs: session?.user?.allowedTabs,
+    canVerifyStockCount: session?.user?.canVerifyStockCount,
+  });
+  const effectiveRole = effectivePermissions.effectiveRole;
+  const allowedTabs: AccessTabKey[] = effectivePermissions.allowedTabs;
+  const canVerifyStockCount = effectivePermissions.canVerifyStockCount;
+  const firstAllowedTab = getFirstAllowedMainTab(allowedTabs);
+
+  const canViewDashboard = canAccessMainTab(allowedTabs, 'dashboard');
+  const canViewForecasting = canAccessMainTab(allowedTabs, 'forecasting');
+  const canViewProcurement = canAccessMainTab(allowedTabs, 'procurement');
+  const canViewReturnRefund = canAccessMainTab(allowedTabs, 'return-refund');
+  const canViewStockCount = canAccessMainTab(allowedTabs, 'stock-count');
+  const canViewActivity = canAccessMainTab(allowedTabs, 'activity');
+  const canViewAdmin = canAccessMainTab(allowedTabs, 'admin');
+  const canViewTest = canAccessMainTab(allowedTabs, 'test');
+
+  // Ensure activeTab always points to a tab the user is allowed to access
+  useEffect(() => {
+    if (status !== 'authenticated') return;
+    if (!canAccessMainTab(allowedTabs, activeTab) && firstAllowedTab) {
+      setActiveTab(firstAllowedTab);
+    }
+  }, [status, allowedTabs, activeTab, firstAllowedTab]);
 
   // No redirects needed - SKU management is now in Admin Access tab
 
@@ -339,84 +371,95 @@ export default function Home() {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden mb-8">
           <div className="border-b border-gray-200 overflow-x-auto">
             <nav className="flex min-w-max">
-              <button
-                onClick={() => setActiveTab('dashboard')}
-                className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'dashboard'
-                  ? 'text-blue-600 bg-blue-50/50'
-                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-              >
-                <Package size={18} />
-                Dashboard
-                {activeTab === 'dashboard' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
-              </button>
+              {canViewDashboard && (
+                <button
+                  onClick={() => setActiveTab('dashboard')}
+                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'dashboard'
+                    ? 'text-blue-600 bg-blue-50/50'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                >
+                  <Package size={18} />
+                  Dashboard
+                  {activeTab === 'dashboard' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
+                </button>
+              )}
 
               {/* Forecasting & Ordering Tab */}
-              <button
-                onClick={() => setActiveTab('forecasting')}
-                className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'forecasting'
-                  ? 'text-blue-600 bg-blue-50/50'
-                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-              >
-                <Calculator size={18} />
-                Stock Forecast & Ordering
-                {activeTab === 'forecasting' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
-              </button>
+              {canViewForecasting && (
+                <button
+                  onClick={() => setActiveTab('forecasting')}
+                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'forecasting'
+                    ? 'text-blue-600 bg-blue-50/50'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                >
+                  <Calculator size={18} />
+                  Stock Forecast & Ordering
+                  {activeTab === 'forecasting' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
+                </button>
+              )}
 
-              {/* Procurement tab - visible to all authenticated users */}
-              <button
-                onClick={() => setActiveTab('procurement')}
-                className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'procurement'
-                  ? 'text-blue-600 bg-blue-50/50'
-                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-              >
-                <TrendingUp size={18} />
-                Procurement Stock Update
-                {activeTab === 'procurement' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
-              </button>
+              {/* Procurement tab */}
+              {canViewProcurement && (
+                <button
+                  onClick={() => setActiveTab('procurement')}
+                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'procurement'
+                    ? 'text-blue-600 bg-blue-50/50'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                >
+                  <TrendingUp size={18} />
+                  Procurement Stock Update
+                  {activeTab === 'procurement' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
+                </button>
+              )}
 
-              {/* Return/Refund tab - visible to all authenticated users */}
-              <button
-                onClick={() => setActiveTab('return-refund')}
-                className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'return-refund'
-                  ? 'text-orange-600 bg-orange-50/50'
-                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-              >
-                <ArrowLeftCircle size={18} />
-                Refund/Return
-                {activeTab === 'return-refund' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-orange-600" />}
-              </button>
+              {/* Return/Refund tab */}
+              {canViewReturnRefund && (
+                <button
+                  onClick={() => setActiveTab('return-refund')}
+                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'return-refund'
+                    ? 'text-orange-600 bg-orange-50/50'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                >
+                  <ArrowLeftCircle size={18} />
+                  Refund/Return
+                  {activeTab === 'return-refund' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-orange-600" />}
+                </button>
+              )}
 
-              {/* Stock Count tab - visible to all authenticated users */}
-              <button
-                onClick={() => setActiveTab('stock-count')}
-                className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'stock-count'
-                  ? 'text-blue-600 bg-blue-50/50'
-                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-              >
-                <ClipboardCheck size={18} />
-                Stock Count
-                {activeTab === 'stock-count' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
-              </button>
+              {/* Stock Count tab */}
+              {canViewStockCount && (
+                <button
+                  onClick={() => setActiveTab('stock-count')}
+                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'stock-count'
+                    ? 'text-blue-600 bg-blue-50/50'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                >
+                  <ClipboardCheck size={18} />
+                  Stock Count
+                  {activeTab === 'stock-count' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
+                </button>
+              )}
 
+              {canViewActivity && (
+                <button
+                  onClick={() => setActiveTab('activity')}
+                  className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'activity'
+                    ? 'text-blue-600 bg-blue-50/50'
+                    : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                >
+                  <History size={18} />
+                  Activity Log
+                  {activeTab === 'activity' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
+                </button>
+              )}
 
-              <button
-                onClick={() => setActiveTab('activity')}
-                className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'activity'
-                  ? 'text-blue-600 bg-blue-50/50'
-                  : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                  }`}
-              >
-                <History size={18} />
-                Activity Log
-                {activeTab === 'activity' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600" />}
-              </button>
-
-              {(isAdmin || isDev) && (
+              {canViewAdmin && (
                 <button
                   onClick={() => setActiveTab('admin')}
                   className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'admin'
@@ -430,7 +473,7 @@ export default function Home() {
                 </button>
               )}
 
-              {isDev && (
+              {canViewTest && (
                 <button
                   onClick={() => setActiveTab('test')}
                   className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition-all relative ${activeTab === 'test'
@@ -448,7 +491,17 @@ export default function Home() {
           </div>
 
           <div className="p-6 md:p-8 bg-gray-50/30 min-h-[500px]">
-            {activeTab === 'dashboard' && (
+            {!firstAllowedTab && (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-10 text-center max-w-lg mx-auto my-8">
+                <Shield className="w-14 h-14 text-gray-400 mx-auto mb-4" />
+                <h2 className="text-xl font-semibold text-gray-800 mb-2">No Pages Assigned</h2>
+                <p className="text-sm text-gray-500">
+                  Your account currently does not have access to any tabs in HIM Clinic HIS. Please contact an administrator to assign your page access.
+                </p>
+              </div>
+            )}
+
+            {activeTab === 'dashboard' && canViewDashboard && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
                 <div className="lg:col-span-12">
                   <InventoryDashboard
@@ -470,36 +523,41 @@ export default function Home() {
               </div>
             )}
 
-            {activeTab === 'forecasting' && (
-              <StockForecasting onNavigateToProcurement={() => setActiveTab('procurement')} />
+            {activeTab === 'forecasting' && canViewForecasting && (
+              <StockForecasting
+                onNavigateToProcurement={() => {
+                  if (canViewProcurement) setActiveTab('procurement');
+                }}
+              />
             )}
 
-            {activeTab === 'procurement' && (
+            {activeTab === 'procurement' && canViewProcurement && (
               <ProcurementUpdate onStockUpdated={fetchInventory} />
             )}
 
-            {activeTab === 'return-refund' && (
+            {activeTab === 'return-refund' && canViewReturnRefund && (
               <ReturnRefund onStockUpdated={fetchInventory} />
             )}
 
-            {activeTab === 'stock-count' && (
+            {activeTab === 'stock-count' && canViewStockCount && (
               <StockCount
                 currentUserId={session?.user?.id ?? null}
                 currentUserName={session?.user?.name || session?.user?.email || ''}
                 effectiveRole={effectiveRole || 'user'}
+                allowedTabs={allowedTabs}
+                canVerifyStockCount={canVerifyStockCount}
               />
             )}
 
-            {activeTab === 'activity' && (
-              <ActivityLog />
+            {activeTab === 'activity' && canViewActivity && (
+              <ActivityLog allowedTabs={allowedTabs} />
             )}
 
-            {activeTab === 'admin' && (isAdmin || isDev) && (
-              <AdminAccess />
+            {activeTab === 'admin' && canViewAdmin && (
+              <AdminAccess allowedTabs={allowedTabs} />
             )}
 
-
-            {activeTab === 'test' && isDev && (
+            {activeTab === 'test' && canViewTest && (
               <TestEnvironment />
             )}
 

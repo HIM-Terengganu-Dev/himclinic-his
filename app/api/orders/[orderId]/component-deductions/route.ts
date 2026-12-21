@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getStockTransactions } from '@/lib/db/queries';
 import { query } from '@/lib/db/connection';
 
@@ -46,10 +46,9 @@ export async function GET(
     { params }: { params: { orderId: string } }
 ) {
     try {
-        const session = await requireAuth();
-        if (!session) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const { session, allowed } = await requireTabAccess(['activity:orders', 'admin:unresolved-orders'], req);
+        if (!session) return unauthorizedResponse();
+        if (!allowed) return forbiddenResponse();
 
         const orderId = parseInt(params.orderId);
         if (isNaN(orderId)) {

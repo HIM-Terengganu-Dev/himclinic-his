@@ -6,17 +6,16 @@ import {
   getCurrentStockState,
   createStockTransaction
 } from '@/lib/db/queries';
-import { requireAuth, forbiddenResponse } from '@/lib/auth/middleware';
+import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { checkAndSendLowStockAlerts } from '@/lib/utils/lowStockAlerts';
 import { syncStockToWooCommerce } from '@/lib/services/woocommerce';
 
 export async function POST(request: Request) {
   try {
-    // 1. Authentication Check - All authenticated users can update stock
-    const session = await requireAuth();
-    if (!session) {
-      return forbiddenResponse();
-    }
+    // 1. Authentication & Per-User Tab Permission Check
+    const { session, allowed } = await requireTabAccess(['procurement'], request);
+    if (!session) return unauthorizedResponse();
+    if (!allowed) return forbiddenResponse();
     const userId = session.user.id;
 
     const body = await request.json();

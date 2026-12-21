@@ -1,6 +1,11 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from './config';
 import { NextResponse } from 'next/server';
+import {
+    AccessTabKey,
+    hasAnyTabAccess,
+    resolveEffectivePermissions,
+} from '@/lib/auth/permissions';
 
 export async function requireAuth() {
     const session = await getServerSession(authOptions);
@@ -83,6 +88,40 @@ export function getEffectiveRole(session: any, request?: Request): string {
     }
 
     return session.user.role;
+}
+
+export function getSessionPermissions(session: any, request?: Request) {
+    const switchedRole =
+        session?.user?.role === 'dev' && request
+            ? request.headers.get('x-switched-role')
+            : null;
+
+    return resolveEffectivePermissions({
+        actualRole: session?.user?.role,
+        switchedRole,
+        allowedTabs: session?.user?.allowedTabs,
+        canVerifyStockCount: session?.user?.canVerifyStockCount,
+    });
+}
+
+/**
+ * Checks whether the authenticated user has access to ANY of the required tab keys.
+ * Returns { session, allowed: true } when authorized, or null/false details for responses.
+ */
+export async function requireTabAccess(requiredTabs: AccessTabKey[], request?: Request) {
+    const session = await requireAuth();
+    if (!session) {
+        return { session: null, allowed: false };
+    }
+
+    const perms = getSessionPermissions(session, request);
+    const allowed = hasAnyTabAccess(perms.allowedTabs, requiredTabs);
+    return { session, allowed, permissions: perms };
+}
+
+export function canSessionVerifyStockCount(session: any, request?: Request): boolean {
+    if (!session?.user) return false;
+    return getSessionPermissions(session, request).canVerifyStockCount;
 }
 
 export function unauthorizedResponse() {

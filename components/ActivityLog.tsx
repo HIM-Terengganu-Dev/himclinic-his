@@ -561,11 +561,38 @@ function deriveComboPreviousStock(update: any, logEntry: WcWebhookLogEntry, comb
     return undefined;
 }
 
+import { AccessTabKey, getDefaultAllowedTabs } from '@/lib/auth/permissions';
+
 type TabType = 'manual' | 'orders';
 
-export default function ActivityLog({ limit = 20, compact = false }: { limit?: number, compact?: boolean }) {
+export default function ActivityLog({
+    limit = 20,
+    compact = false,
+    allowedTabs,
+}: {
+    limit?: number;
+    compact?: boolean;
+    allowedTabs?: AccessTabKey[];
+}) {
     const { data: session } = useSession();
-    const [activeTab, setActiveTab] = useState<TabType>('manual');
+    const effectiveTabs = Array.isArray(allowedTabs)
+        ? allowedTabs
+        : Array.isArray(session?.user?.allowedTabs)
+        ? session.user.allowedTabs
+        : getDefaultAllowedTabs(session?.user?.role);
+    const canViewManual = effectiveTabs.includes('activity:manual');
+    const canViewOrders = effectiveTabs.includes('activity:orders');
+    const defaultTab: TabType = canViewManual ? 'manual' : 'orders';
+
+    const [activeTab, setActiveTab] = useState<TabType>(defaultTab);
+
+    useEffect(() => {
+        if (activeTab === 'manual' && !canViewManual && canViewOrders) {
+            setActiveTab('orders');
+        } else if (activeTab === 'orders' && !canViewOrders && canViewManual) {
+            setActiveTab('manual');
+        }
+    }, [activeTab, canViewManual, canViewOrders]);
     const [logs, setLogs] = useState<ActivityLogEntry[]>([]);
     const [wcLogs, setWcLogs] = useState<WcWebhookLogEntry[]>([]);
     const [allWcLogs, setAllWcLogs] = useState<WcWebhookLogEntry[]>([]); // All logs for pending stock calculation (without SKU filter)
@@ -699,9 +726,9 @@ export default function ActivityLog({ limit = 20, compact = false }: { limit?: n
     const fetchLogs = async () => {
         try {
             setRefreshing(true);
-            if (activeTab === 'manual') {
+            if (activeTab === 'manual' && canViewManual) {
                 await fetchManualLogs();
-            } else {
+            } else if (activeTab === 'orders' && canViewOrders) {
                 await fetchWcWebhookLogs();
             }
         } finally {
@@ -1095,30 +1122,34 @@ export default function ActivityLog({ limit = 20, compact = false }: { limit?: n
 
                     {/* Tabs */}
                     <div className="flex gap-2 border-b border-gray-200">
-                        <button
-                            onClick={() => setActiveTab('manual')}
-                            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'manual'
-                                ? 'border-blue-500 text-blue-600'
-                                : 'border-transparent text-gray-500 hover:text-gray-700'
-                                }`}
-                        >
-                            <div className="flex items-center gap-2">
-                                <User size={16} />
-                                HIS System
-                            </div>
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('orders')}
-                            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'orders'
-                                ? 'border-blue-500 text-blue-600'
-                                : 'border-transparent text-gray-500 hover:text-gray-700'
-                                }`}
-                        >
-                            <div className="flex items-center gap-2">
-                                <Package size={16} />
-                                Orders
-                            </div>
-                        </button>
+                        {canViewManual && (
+                            <button
+                                onClick={() => setActiveTab('manual')}
+                                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'manual'
+                                    ? 'border-blue-500 text-blue-600'
+                                    : 'border-transparent text-gray-500 hover:text-gray-700'
+                                    }`}
+                            >
+                                <div className="flex items-center gap-2">
+                                    <User size={16} />
+                                    HIS System
+                                </div>
+                            </button>
+                        )}
+                        {canViewOrders && (
+                            <button
+                                onClick={() => setActiveTab('orders')}
+                                className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'orders'
+                                    ? 'border-blue-500 text-blue-600'
+                                    : 'border-transparent text-gray-500 hover:text-gray-700'
+                                    }`}
+                            >
+                                <div className="flex items-center gap-2">
+                                    <Package size={16} />
+                                    Orders
+                                </div>
+                            </button>
+                        )}
                     </div>
                 </div>
             )}
