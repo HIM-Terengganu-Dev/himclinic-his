@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireTabAccess, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
+import { requireDev, requireAuth, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getDummyComboSkus, getDummySingleSkus, getSingleSkuByCode, getComboSkuByCode } from '@/lib/db/queries';
 
 export const dynamic = 'force-dynamic';
@@ -10,9 +10,16 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(request: NextRequest) {
     try {
-        const { session, allowed } = await requireTabAccess(['test'], request);
+        if (process.env.NODE_ENV === 'production' && process.env.ALLOW_TEST_ENDPOINTS !== 'true') {
+            return NextResponse.json(
+                { error: 'Forbidden', message: 'Test endpoints are disabled in production' },
+                { status: 403 }
+            );
+        }
+        const session = await requireAuth();
         if (!session) return unauthorizedResponse();
-        if (!allowed) return forbiddenResponse();
+        const devSession = await requireDev();
+        if (!devSession) return forbiddenResponse();
 
         const body = await request.json();
         const { orderId, event, lineItems } = body;

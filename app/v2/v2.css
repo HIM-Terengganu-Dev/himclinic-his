@@ -1,0 +1,71 @@
+/* HIM Clinic Inventory System — V2 Strict 3-Color Design System
+ * Palette:
+ *   Main:      White #FFFFFF (surfaces: #F7F7F5, borders: #E5E5E0)
+ *   Secondary: Gold  #FCC522 (small-text safe: #8A6500)
+ *   Third:     Black #111111
+ * Scoped under .v2-root so V1 styles remain 100% untouched.
+ */
+
+.v2-root {
+  --v2-bg: #FFFFFF;
+  --v2-surface: #F7F7F5;
+  --v2-surface-hover: #EFEFEA;
+  --v2-border: #E5E5E0;
+  --v2-border-strong: #111111;
+  --v2-ink: #111111;
+  --v2-ink-muted: #55554F;
+  --v2-gold: #FCC522;
+  --v2-gold-ink: #8A6500;
+  --v2-gold-soft: #FFF8DF;
+  --v2-black: #111111;
+
+  background-color: var(--v2-bg);
+  color: var(--v2-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.v2-root *:focus-visible {
+  outline: 2px solid #111111;
+  outline-offset: 2px;
+}
+
+.v2-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-card {
+  background-color: var(--v2-bg);
+  border: 1px solid var(--v2-border);
+  border-radius: 1rem;
+}
+
+.v2-card-muted {
+  background-color: var(--v2-surface);
+  border: 1px solid var(--v2-border);
+  border-radius: 1rem;
+}
+
+/* Hide scrollbars cleanly for horizontal filter chip strips on mobile */
+.v2-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.v2-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Comfortable safe-area padding for mobile bottom navigation */
+.v2-safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-root *,
+  .v2-root *::before,
+  .v2-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

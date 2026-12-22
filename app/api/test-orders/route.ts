@@ -1,10 +1,22 @@
 import { NextResponse } from 'next/server';
+import { requireAuth, requireDev, unauthorizedResponse, forbiddenResponse } from '@/lib/auth/middleware';
 import { getOrder } from '@/lib/services/woocommerce';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_TEST_ENDPOINTS !== 'true') {
+      return NextResponse.json(
+        { error: 'Forbidden', message: 'Test endpoints are disabled in production' },
+        { status: 403 }
+      );
+    }
+    const session = await requireAuth();
+    if (!session) return unauthorizedResponse();
+    const devSession = await requireDev();
+    if (!devSession) return forbiddenResponse();
+
     const { searchParams } = new URL(request.url);
     const orderIds = searchParams.get('ids')?.split(',') || ['10328', '10341'];
     

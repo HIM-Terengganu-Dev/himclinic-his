@@ -762,12 +762,12 @@ function drawSignatureBox(
   // Draw signature images fitted cleanly
   const drawSigInBox = (img: PDFImage | null, boxX: number) => {
     if (!img) return;
-    const maxW = halfW - 24;
-    const maxH = headerLineY - sigBottomY - 6; // ~45pt
-    const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+    const maxW = halfW - 18;
+    const maxH = headerLineY - sigBottomY - 4; // ~47pt
+    const scale = Math.min(maxW / img.width, maxH / img.height, 2.2);
     const drawW = img.width * scale;
     const drawH = img.height * scale;
-    const x = boxX + 12 + (maxW - drawW) / 2;
+    const x = boxX + 9 + (maxW - drawW) / 2;
     const y = sigBottomY + 3 + (maxH - drawH) / 2;
     page.drawImage(img, { x, y, width: drawW, height: drawH });
   };

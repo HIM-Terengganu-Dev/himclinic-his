@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="HIM Clinic Inventory Icon">
+  <rect width="512" height="512" rx="112" fill="#111111"/>
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="#FCC522" stroke-width="6" stroke-opacity="0.35"/>
+  <!-- Geometric H monogram in HIM Clinic Gold -->
+  <path d="M132 128h64v100h120V128h64v256h-64V286H196v98h-64V128z" fill="#FCC522"/>
+  <rect x="196" y="228" width="120" height="58" rx="4" fill="#FCC522"/>
+</svg>

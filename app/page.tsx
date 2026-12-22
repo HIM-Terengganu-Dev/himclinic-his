@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useRef } from 'react';
+import Link from 'next/link';
 import { useSession, signOut } from 'next-auth/react';
 import { Package, RefreshCw, AlertTriangle, Bell, TrendingUp, History, Settings, LogOut, User, CheckCircle, ArrowLeftCircle, Shield, FlaskConical, Calculator, ClipboardCheck } from 'lucide-react';
 import InventoryDashboard from '@/components/InventoryDashboard';
@@ -307,6 +308,14 @@ export default function Home() {
                 <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
                 Live Connection
               </div>
+
+              <Link
+                href="/v2"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#111111] text-[#FCC522] text-xs font-semibold hover:opacity-90 transition-opacity shadow-sm shrink-0"
+                title="Switch to V2 interface"
+              >
+                Switch to V2
+              </Link>
 
               <div className="flex items-center gap-2 sm:gap-3">
                 <button
