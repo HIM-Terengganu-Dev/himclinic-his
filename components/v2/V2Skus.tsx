@@ -48,7 +48,20 @@ interface ComboSkuRecord {
 type SkuTab = 'single' | 'combo';
 
 export function V2Skus() {
-  const [tab, setTab] = useState<SkuTab>('single');
+  const [tab, setTab] = useState<SkuTab>(() => {
+    if (typeof window === 'undefined') return 'single';
+    const raw = new URLSearchParams(window.location.search).get('skuTab');
+    return raw === 'combo' ? 'combo' : 'single';
+  });
+
+  const handleTabChange = (next: SkuTab) => {
+    setTab(next);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('skuTab', next);
+      window.history.replaceState({}, '', url.toString());
+    }
+  };
   const [singleSkus, setSingleSkus] = useState<SingleSkuRecord[]>([]);
   const [comboSkus, setComboSkus] = useState<ComboSkuRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,7 +148,7 @@ export function V2Skus() {
   };
 
   const openEditSingle = (item: SingleSkuRecord) => {
-    setTab('single');
+    handleTabChange('single');
     setEditingSingle(item);
     setEditingCombo(null);
     setSkuCode(item.sku);
@@ -153,7 +166,7 @@ export function V2Skus() {
   };
 
   const openEditCombo = (item: ComboSkuRecord) => {
-    setTab('combo');
+    handleTabChange('combo');
     setEditingCombo(item);
     setEditingSingle(null);
     setSkuCode(item.sku);
@@ -388,7 +401,7 @@ export function V2Skus() {
         <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
           <button
             type="button"
-            onClick={() => setTab('single')}
+            onClick={() => handleTabChange('single')}
             className={`inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border text-sm font-bold transition ${
               tab === 'single'
                 ? 'bg-[#111111] border-[#111111] text-[#FCC522]'
@@ -400,7 +413,7 @@ export function V2Skus() {
           </button>
           <button
             type="button"
-            onClick={() => setTab('combo')}
+            onClick={() => handleTabChange('combo')}
             className={`inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border text-sm font-bold transition ${
               tab === 'combo'
                 ? 'bg-[#111111] border-[#111111] text-[#FCC522]'

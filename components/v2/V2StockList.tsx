@@ -13,9 +13,21 @@ import {
 } from 'lucide-react';
 
 interface ActiveBatch {
+  batchId?: string | null;
+  expiredDate?: string | null;
+  quantity?: number;
   batch_number?: string;
   expiry_date?: string | null;
   remaining_qty?: number;
+}
+
+interface NormalizedBatch {
+  key: string;
+  batchId: string | null;
+  rawDate: string;
+  formattedDate: string;
+  quantity: number;
+  daysLeft: number | null;
 }
 
 interface SingleSkuMeta {
@@ -57,11 +69,13 @@ interface SingleRow {
   name: string;
   available: number;
   inWarehouse: number;
-  onHold: number;
+  processing: number;
+  pendingConsult: number;
+  pendingReview: number;
   backorder: number;
   threshold: number;
   status: StockStatus;
-  earliestExpiry: string | null;
+  batches: NormalizedBatch[];
 }
 
 interface ComboRow {
@@ -92,6 +106,75 @@ function getStockStatus(available: number, threshold: number): StockStatus {
   if (available <= 0) return 'out';
   if (threshold > 0 && available <= threshold) return 'low';
   return 'healthy';
+}
+
+function normalizeBatches(rawBatches?: ActiveBatch[]): NormalizedBatch[] {
+  if (!Array.isArray(rawBatches) || rawBatches.length === 0) return [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayMs = Date.parse(`${todayStr}T00:00:00`);
+
+  return rawBatches
+    .map((b, idx) => {
+      const rawDate = String(b.expiredDate ?? b.expiry_date ?? '').trim();
+      const quantity = Number(b.quantity ?? b.remaining_qty ?? 0);
+      if (!rawDate) return null;
+      const dateOnly = rawDate.slice(0, 10);
+      const expMs = Date.parse(`${dateOnly}T00:00:00`);
+      const daysLeft = Number.isNaN(expMs)
+        ? null
+        : Math.ceil((expMs - todayMs) / (1000 * 60 * 60 * 24));
+      const formattedDate = formatExpiry(dateOnly) ?? rawDate;
+      return {
+        key: `${b.batchId ?? 'b'}-${rawDate}-${idx}`,
+        batchId: b.batchId ?? b.batch_number ?? null,
+        rawDate: dateOnly,
+        formattedDate,
+        quantity,
+        daysLeft,
+      };
+    })
+    .filter((b): b is NormalizedBatch => b !== null && b.quantity > 0)
+    .sort((a, b) => a.rawDate.localeCompare(b.rawDate));
+}
+
+function BatchExpiryList({ batches }: { batches: NormalizedBatch[] }) {
+  if (batches.length === 0) {
+    return <span className="text-xs text-[#55554F]">—</span>;
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {batches.map((batch) => {
+        const isExpired = batch.daysLeft !== null && batch.daysLeft < 0;
+        const isSoon = batch.daysLeft !== null && batch.daysLeft >= 0 && batch.daysLeft <= 90;
+        const badgeClass = isExpired
+          ? 'bg-[#111111] text-[#FFFFFF] border-[#111111]'
+          : isSoon
+          ? 'bg-[#FCC522] text-[#111111] border-[#FCC522]'
+          : 'bg-[#F7F7F5] text-[#111111] border-[#E5E5E0]';
+
+        return (
+          <div key={batch.key} className="flex items-center gap-2 whitespace-nowrap">
+            <span
+              title={
+                isExpired
+                  ? 'Expired'
+                  : isSoon && batch.daysLeft !== null
+                  ? `Expires in ${batch.daysLeft} days`
+                  : undefined
+              }
+              className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-semibold v2-num ${badgeClass}`}
+            >
+              {batch.formattedDate}
+            </span>
+            <span className="text-xs font-bold text-[#111111] v2-num">
+              Qty: {batch.quantity}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function formatExpiry(raw?: string | null): string | null {
@@ -145,10 +228,10 @@ export function V2StockList() {
     setActiveFilter(parseFilterParam(searchParams.get('filter')));
   }, [searchParams]);
 
-  const fetchInventory = useCallback(async (isManual = false) => {
-    if (isManual) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+  const fetchInventory = useCallback(async (mode: 'initial' | 'manual' | 'silent' = 'initial') => {
+    if (mode === 'manual') setRefreshing(true);
+    else if (mode === 'initial') setLoading(true);
+    if (mode !== 'silent') setError(null);
 
     try {
       const res = await fetch('/api/inventory', { cache: 'no-store' });
@@ -161,15 +244,23 @@ export function V2StockList() {
       }
       setInventory(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong while loading stock.');
+      if (mode !== 'silent') {
+        setError(err instanceof Error ? err.message : 'Something went wrong while loading stock.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mode !== 'silent') {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchInventory();
+    fetchInventory('initial');
+    const timer = setInterval(() => {
+      fetchInventory('silent');
+    }, 30_000);
+    return () => clearInterval(timer);
   }, [fetchInventory]);
 
   const { singleRows, comboRows, counts } = useMemo(() => {
@@ -186,14 +277,13 @@ export function V2StockList() {
       .map((item) => {
         const available = Number(availMap[item.sku] ?? 0);
         const inWarehouse = Number(warehouseMap[item.sku] ?? 0);
-        const onHold =
-          Number(procMap[item.sku] ?? 0) +
-          Number(consultMap[item.sku] ?? 0) +
-          Number(reviewMap[item.sku] ?? 0);
+        const processing = Number(procMap[item.sku] ?? 0);
+        const pendingConsult = Number(consultMap[item.sku] ?? 0);
+        const pendingReview = Number(reviewMap[item.sku] ?? 0);
         const backorder = Number(backMap[item.sku] ?? 0);
         const threshold = getEffectiveThreshold(item.low_stock_threshold);
         const status = getStockStatus(available, threshold);
-        const earliestExpiry = formatExpiry(item.batches?.[0]?.expiry_date ?? null);
+        const batches = normalizeBatches(item.batches);
 
         return {
           kind: 'single' as const,
@@ -201,11 +291,13 @@ export function V2StockList() {
           name: item.name,
           available,
           inWarehouse,
-          onHold,
+          processing,
+          pendingConsult,
+          pendingReview,
           backorder,
           threshold,
           status,
-          earliestExpiry,
+          batches,
         };
       })
       .sort((a, b) => {
@@ -307,7 +399,7 @@ export function V2StockList() {
 
         <button
           type="button"
-          onClick={() => fetchInventory(true)}
+          onClick={() => fetchInventory('manual')}
           disabled={refreshing || loading}
           className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#111111] bg-[#FFFFFF] text-[#111111] text-sm font-semibold hover:bg-[#F7F7F5] transition disabled:opacity-60 self-start sm:self-auto"
         >
@@ -399,7 +491,7 @@ export function V2StockList() {
           </div>
           <button
             type="button"
-            onClick={() => fetchInventory(true)}
+            onClick={() => fetchInventory('manual')}
             className="min-h-[44px] px-5 rounded-xl bg-[#111111] text-[#FFFFFF] text-sm font-semibold hover:bg-[#2A2A27] transition self-start sm:self-auto"
           >
             Try Again
@@ -493,24 +585,55 @@ export function V2StockList() {
                   </div>
                   <div className="rounded-xl bg-[#F7F7F5] px-3 py-2">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-[#55554F]">
-                      {row.backorder > 0 ? 'Backorder' : 'On Hold'}
+                      Backorder
                     </p>
                     <p className="v2-num mt-0.5 text-lg font-bold text-[#111111]">
-                      {row.backorder > 0 ? row.backorder : row.onHold}
+                      {row.backorder > 0 ? row.backorder : '—'}
                     </p>
                   </div>
                 </div>
 
-                {(row.earliestExpiry || row.threshold > 0) ? (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] px-2 py-2">
+                    <p className="text-[9.5px] font-semibold uppercase tracking-wide text-[#55554F]">
+                      Processing
+                    </p>
+                    <p className="v2-num mt-0.5 text-sm font-bold text-[#111111]">
+                      {row.processing > 0 ? row.processing : '—'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] px-2 py-2">
+                    <p className="text-[9.5px] font-semibold uppercase tracking-wide text-[#55554F]">
+                      Pending Consult
+                    </p>
+                    <p className="v2-num mt-0.5 text-sm font-bold text-[#111111]">
+                      {row.pendingConsult > 0 ? row.pendingConsult : '—'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] px-2 py-2">
+                    <p className="text-[9.5px] font-semibold uppercase tracking-wide text-[#55554F]">
+                      Pending Review
+                    </p>
+                    <p className="v2-num mt-0.5 text-sm font-bold text-[#111111]">
+                      {row.pendingReview > 0 ? row.pendingReview : '—'}
+                    </p>
+                  </div>
+                </div>
+
+                {row.threshold > 0 ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#55554F]">
                     <span>
                       Low alert at <strong className="v2-num text-[#111111]">{row.threshold}</strong>
                     </span>
-                    {row.earliestExpiry ? (
-                      <span>
-                        Next expiry: <strong className="text-[#111111]">{row.earliestExpiry}</strong>
-                      </span>
-                    ) : null}
+                  </div>
+                ) : null}
+
+                {row.batches.length > 0 ? (
+                  <div className="rounded-xl border border-[#E5E5E0] bg-[#F7F7F5]/60 p-3 space-y-2">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#55554F]">
+                      Expiry by Batch
+                    </p>
+                    <BatchExpiryList batches={row.batches} />
                   </div>
                 ) : null}
               </article>
@@ -525,12 +648,14 @@ export function V2StockList() {
                   <tr className="bg-[#F7F7F5] border-b border-[#E5E5E0] text-[11px] font-bold uppercase tracking-[0.08em] text-[#55554F]">
                     <th className="py-3.5 px-4">Item</th>
                     <th className="py-3.5 px-4">Status</th>
-                    <th className="py-3.5 px-4 text-right">Available</th>
-                    <th className="py-3.5 px-4 text-right">In Warehouse</th>
-                    <th className="py-3.5 px-4 text-right">On Hold</th>
-                    <th className="py-3.5 px-4 text-right">Backorder</th>
-                    <th className="py-3.5 px-4 text-right">Low Alert</th>
-                    <th className="py-3.5 px-4">Next Expiry</th>
+                    <th className="py-3.5 px-3 text-right">Available</th>
+                    <th className="py-3.5 px-3 text-right">In Warehouse</th>
+                    <th className="py-3.5 px-3 text-right">Processing</th>
+                    <th className="py-3.5 px-3 text-right">Pending Consult</th>
+                    <th className="py-3.5 px-3 text-right">Pending Review</th>
+                    <th className="py-3.5 px-3 text-right">Backorder</th>
+                    <th className="py-3.5 px-3 text-right">Low Alert</th>
+                    <th className="py-3.5 px-4">Expiry by Batch</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E5E5E0] text-sm">
@@ -546,23 +671,29 @@ export function V2StockList() {
                       <td className="py-3.5 px-4">
                         <StatusPill status={row.status} />
                       </td>
-                      <td className="py-3.5 px-4 text-right v2-num font-extrabold text-[#111111]">
+                      <td className="py-3.5 px-3 text-right v2-num font-extrabold text-[#111111]">
                         {row.available}
                       </td>
-                      <td className="py-3.5 px-4 text-right v2-num text-[#111111]">
+                      <td className="py-3.5 px-3 text-right v2-num text-[#111111]">
                         {row.inWarehouse}
                       </td>
-                      <td className="py-3.5 px-4 text-right v2-num text-[#55554F]">
-                        {row.onHold}
+                      <td className="py-3.5 px-3 text-right v2-num text-[#111111]">
+                        {row.processing > 0 ? row.processing : <span className="text-[#55554F]">—</span>}
                       </td>
-                      <td className="py-3.5 px-4 text-right v2-num font-semibold text-[#111111]">
-                        {row.backorder > 0 ? row.backorder : '—'}
+                      <td className="py-3.5 px-3 text-right v2-num text-[#111111]">
+                        {row.pendingConsult > 0 ? row.pendingConsult : <span className="text-[#55554F]">—</span>}
                       </td>
-                      <td className="py-3.5 px-4 text-right v2-num text-[#55554F]">
+                      <td className="py-3.5 px-3 text-right v2-num text-[#111111]">
+                        {row.pendingReview > 0 ? row.pendingReview : <span className="text-[#55554F]">—</span>}
+                      </td>
+                      <td className="py-3.5 px-3 text-right v2-num font-semibold text-[#111111]">
+                        {row.backorder > 0 ? row.backorder : <span className="text-[#55554F]">—</span>}
+                      </td>
+                      <td className="py-3.5 px-3 text-right v2-num text-[#55554F]">
                         {row.threshold > 0 ? row.threshold : 'Off'}
                       </td>
-                      <td className="py-3.5 px-4 text-[#55554F] whitespace-nowrap">
-                        {row.earliestExpiry ?? '—'}
+                      <td className="py-3.5 px-4 align-top">
+                        <BatchExpiryList batches={row.batches} />
                       </td>
                     </tr>
                   ))}

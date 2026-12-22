@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   RefreshCw,
   Search,
   Square,
@@ -83,6 +85,13 @@ export default function V2Orders() {
   const [notice, setNotice] = useState<string | null>(null);
   const [checkingWc, setCheckingWc] = useState(false);
   const [wcStatuses, setWcStatuses] = useState<Record<number, string>>({});
+  const [expandedOrderIds, setExpandedOrderIds] = useState<number[]>([]);
+
+  const toggleExpand = (orderId: number) => {
+    setExpandedOrderIds((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]
+    );
+  };
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -449,10 +458,21 @@ export default function V2Orders() {
                         ))}
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-[#E5E5E0] pt-3">
-                        <p className="v2-num text-xs font-semibold text-[#111111]">
-                          On hold: <span className="font-bold">{heldTotal}</span> unit(s)
-                        </p>
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#E5E5E0] pt-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(order.order_id)}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-2.5 text-xs font-semibold text-[#111111]"
+                        >
+                          <span className="v2-num">
+                            On hold: <strong>{heldTotal}</strong>
+                          </span>
+                          {expandedOrderIds.includes(order.order_id) ? (
+                            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => openSingleResolve(order)}
@@ -461,6 +481,54 @@ export default function V2Orders() {
                           Resolve
                         </button>
                       </div>
+
+                      {expandedOrderIds.includes(order.order_id) && (
+                        <div className="mt-3 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-3">
+                          <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#55554F]">
+                            Held Stock Breakdown
+                          </p>
+                          {(order.held_stock || []).length === 0 ? (
+                            <p className="text-xs text-[#55554F]">No breakdown available.</p>
+                          ) : (
+                            <div className="space-y-2">
+                              {order.held_stock.map((hs) => (
+                                <div
+                                  key={hs.sku}
+                                  className="rounded-lg border border-[#E5E5E0] bg-[#FFFFFF] p-2.5"
+                                >
+                                  <p className="text-xs font-bold text-[#111111]">{hs.sku}</p>
+                                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+                                    <div className="rounded-md bg-[#F7F7F5] px-1.5 py-1">
+                                      <p className="text-[9.5px] font-semibold uppercase text-[#55554F]">
+                                        Processing
+                                      </p>
+                                      <p className="v2-num font-bold text-[#111111]">
+                                        {Number(hs.processing || 0)}
+                                      </p>
+                                    </div>
+                                    <div className="rounded-md bg-[#F7F7F5] px-1.5 py-1">
+                                      <p className="text-[9.5px] font-semibold uppercase text-[#55554F]">
+                                        Pending Consult
+                                      </p>
+                                      <p className="v2-num font-bold text-[#111111]">
+                                        {Number(hs.pending_consult || 0)}
+                                      </p>
+                                    </div>
+                                    <div className="rounded-md bg-[#F7F7F5] px-1.5 py-1">
+                                      <p className="text-[9.5px] font-semibold uppercase text-[#55554F]">
+                                        Pending Review
+                                      </p>
+                                      <p className="v2-num font-bold text-[#111111]">
+                                        {Number(hs.pending_review || 0)}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -483,68 +551,123 @@ export default function V2Orders() {
                   <tbody className="divide-y divide-[#E5E5E0]">
                     {filteredOrders.map((order) => {
                       const isSelected = selectedIds.includes(order.order_id);
+                      const isExpanded = expandedOrderIds.includes(order.order_id);
                       const heldTotal = getHeldTotal(order);
                       return (
-                        <tr
-                          key={order.order_id}
-                          className={isSelected ? 'bg-[#FCC522]/15' : 'hover:bg-[#F7F7F5]/60'}
-                        >
-                          <td className="px-4 py-3">
-                            <button
-                              type="button"
-                              onClick={() => toggleSelect(order.order_id)}
-                              aria-label={`Select order ${order.order_id}`}
-                            >
-                              {isSelected ? (
-                                <CheckSquare className="h-4 w-4 text-[#111111]" aria-hidden="true" />
-                              ) : (
-                                <Square className="h-4 w-4 text-[#55554F]" aria-hidden="true" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="v2-num px-4 py-3 font-bold text-[#111111]">
-                            #{order.order_id}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-col items-start gap-1">
-                              <span className="inline-block rounded-full bg-[#FCC522] px-2.5 py-0.5 text-[11px] font-bold text-[#111111]">
-                                {STATUS_LABELS[order.current_status] || order.current_status}
-                              </span>
-                              {wcStatuses[order.order_id] && (
-                                <span className="inline-block rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-bold text-[#FFFFFF]">
-                                  Store: {wcStatuses[order.order_id].replace(/_/g, ' ')}
+                        <Fragment key={order.order_id}>
+                          <tr
+                            className={isSelected ? 'bg-[#FCC522]/15' : 'hover:bg-[#F7F7F5]/60'}
+                          >
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleSelect(order.order_id)}
+                                aria-label={`Select order ${order.order_id}`}
+                              >
+                                {isSelected ? (
+                                  <CheckSquare className="h-4 w-4 text-[#111111]" aria-hidden="true" />
+                                ) : (
+                                  <Square className="h-4 w-4 text-[#55554F]" aria-hidden="true" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="v2-num px-4 py-3 font-bold text-[#111111]">
+                              #{order.order_id}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-col items-start gap-1">
+                                <span className="inline-block rounded-full bg-[#FCC522] px-2.5 py-0.5 text-[11px] font-bold text-[#111111]">
+                                  {STATUS_LABELS[order.current_status] || order.current_status}
                                 </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-wrap gap-1">
-                              {(order.affected_skus || []).map((sku) => (
-                                <span
-                                  key={sku}
-                                  className="rounded-md border border-[#E5E5E0] bg-[#F7F7F5] px-2 py-0.5 text-[11px] font-semibold text-[#111111]"
-                                >
-                                  {sku}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="v2-num px-4 py-3 text-right font-bold text-[#111111]">
-                            {heldTotal}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-[#55554F]">
-                            {formatDate(order.last_event_at || order.first_seen_at)}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openSingleResolve(order)}
-                              className="min-h-[36px] rounded-xl bg-[#111111] px-3.5 text-xs font-bold text-[#FFFFFF] hover:opacity-90"
-                            >
-                              Resolve
-                            </button>
-                          </td>
-                        </tr>
+                                {wcStatuses[order.order_id] && (
+                                  <span className="inline-block rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-bold text-[#FFFFFF]">
+                                    Store: {wcStatuses[order.order_id].replace(/_/g, ' ')}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-1">
+                                {(order.affected_skus || []).map((sku) => (
+                                  <span
+                                    key={sku}
+                                    className="rounded-md border border-[#E5E5E0] bg-[#F7F7F5] px-2 py-0.5 text-[11px] font-semibold text-[#111111]"
+                                  >
+                                    {sku}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="v2-num px-4 py-3 text-right font-bold text-[#111111]">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpand(order.order_id)}
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-[#F7F7F5]"
+                                title="View held stock breakdown"
+                              >
+                                <span>{heldTotal}</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5 text-[#55554F]" aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5 text-[#55554F]" aria-hidden="true" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-4 py-3 text-xs text-[#55554F]">
+                              {formatDate(order.last_event_at || order.first_seen_at)}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => openSingleResolve(order)}
+                                className="min-h-[36px] rounded-xl bg-[#111111] px-3.5 text-xs font-bold text-[#FFFFFF] hover:opacity-90"
+                              >
+                                Resolve
+                              </button>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr className="bg-[#F7F7F5]/75">
+                              <td colSpan={7} className="px-6 py-4">
+                                <p className="mb-2.5 text-[11px] font-bold uppercase tracking-wide text-[#55554F]">
+                                  Held Stock Breakdown
+                                </p>
+                                {(order.held_stock || []).length === 0 ? (
+                                  <p className="text-xs text-[#55554F]">No breakdown available.</p>
+                                ) : (
+                                  <table className="w-auto border-collapse text-xs">
+                                    <thead>
+                                      <tr className="border-b border-[#E5E5E0] text-[#55554F]">
+                                        <th className="pb-1.5 pr-8 text-left font-bold">SKU</th>
+                                        <th className="pb-1.5 pr-8 text-right font-bold">Processing</th>
+                                        <th className="pb-1.5 pr-8 text-right font-bold">Pending Consult</th>
+                                        <th className="pb-1.5 text-right font-bold">Pending Review</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[#E5E5E0]">
+                                      {order.held_stock.map((hs) => (
+                                        <tr key={hs.sku}>
+                                          <td className="py-1.5 pr-8 font-semibold text-[#111111]">
+                                            {hs.sku}
+                                          </td>
+                                          <td className="v2-num py-1.5 pr-8 text-right font-semibold text-[#111111]">
+                                            {Number(hs.processing || 0)}
+                                          </td>
+                                          <td className="v2-num py-1.5 pr-8 text-right font-semibold text-[#111111]">
+                                            {Number(hs.pending_consult || 0)}
+                                          </td>
+                                          <td className="v2-num py-1.5 text-right font-semibold text-[#111111]">
+                                            {Number(hs.pending_review || 0)}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })}
                   </tbody>

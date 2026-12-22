@@ -63,7 +63,20 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 export function V2Admin() {
-  const [tab, setTab] = useState<AdminTab>('users');
+  const [tab, setTab] = useState<AdminTab>(() => {
+    if (typeof window === 'undefined') return 'users';
+    const raw = new URLSearchParams(window.location.search).get('tab');
+    return raw === 'alerts' ? 'alerts' : 'users';
+  });
+
+  const handleTabChange = (next: AdminTab) => {
+    setTab(next);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', next);
+      window.history.replaceState({}, '', url.toString());
+    }
+  };
 
   // Users state
   const [users, setUsers] = useState<UserRecord[]>([]);
@@ -409,7 +422,7 @@ export function V2Admin() {
       <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
         <button
           type="button"
-          onClick={() => setTab('users')}
+          onClick={() => handleTabChange('users')}
           className={`inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border text-sm font-bold transition ${
             tab === 'users'
               ? 'bg-[#111111] border-[#111111] text-[#FCC522]'
@@ -421,7 +434,7 @@ export function V2Admin() {
         </button>
         <button
           type="button"
-          onClick={() => setTab('alerts')}
+          onClick={() => handleTabChange('alerts')}
           className={`inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border text-sm font-bold transition ${
             tab === 'alerts'
               ? 'bg-[#111111] border-[#111111] text-[#FCC522]'

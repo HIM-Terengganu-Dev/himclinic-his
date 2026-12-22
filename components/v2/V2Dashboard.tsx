@@ -6,6 +6,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   ClipboardList,
   Layers,
@@ -13,11 +14,20 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
+interface ActiveBatch {
+  batchId?: string | null;
+  expiredDate?: string | null;
+  quantity?: number;
+  expiry_date?: string | null;
+  remaining_qty?: number;
+}
+
 interface SingleSkuMeta {
   sku: string;
   name: string;
   id?: number;
   low_stock_threshold: number | null;
+  batches?: ActiveBatch[];
 }
 
 interface ComboAvailabilityItem {
@@ -93,10 +103,10 @@ export function V2Dashboard() {
   });
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const fetchDashboardData = useCallback(async (isManual = false) => {
-    if (isManual) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+  const fetchDashboardData = useCallback(async (mode: 'initial' | 'manual' | 'silent' = 'initial') => {
+    if (mode === 'manual') setRefreshing(true);
+    else if (mode === 'initial') setLoading(true);
+    if (mode !== 'silent') setError(null);
 
     try {
       const [invRes, ordRes, syncRes] = await Promise.all([
@@ -163,15 +173,23 @@ export function V2Dashboard() {
 
       setLastUpdated(new Date());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong while loading data.');
+      if (mode !== 'silent') {
+        setError(err instanceof Error ? err.message : 'Something went wrong while loading data.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mode !== 'silent') {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchDashboardData();
+    fetchDashboardData('initial');
+    const timer = setInterval(() => {
+      fetchDashboardData('silent');
+    }, 30_000);
+    return () => clearInterval(timer);
   }, [fetchDashboardData]);
 
   const summary = useMemo(() => {
@@ -185,6 +203,9 @@ export function V2Dashboard() {
     const combos = inventory?.comboAvailability ?? [];
 
     let totalUnitsOnHold = 0;
+    let expiringSoonCount = 0;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayMs = Date.parse(`${todayStr}T00:00:00`);
 
     const evaluated: EvaluatedSku[] = list.map((item) => {
       const available = Number(availMap[item.sku] ?? 0);
@@ -197,6 +218,22 @@ export function V2Dashboard() {
       const threshold = getEffectiveThreshold(item.low_stock_threshold);
 
       totalUnitsOnHold += onHold;
+
+      if (Array.isArray(item.batches)) {
+        for (const b of item.batches) {
+          const qty = Number(b.quantity ?? b.remaining_qty ?? 0);
+          const rawDate = String(b.expiredDate ?? b.expiry_date ?? '').trim().slice(0, 10);
+          if (qty > 0 && rawDate) {
+            const expMs = Date.parse(`${rawDate}T00:00:00`);
+            if (!Number.isNaN(expMs)) {
+              const daysLeft = Math.ceil((expMs - todayMs) / (1000 * 60 * 60 * 24));
+              if (daysLeft <= 90) {
+                expiringSoonCount += 1;
+              }
+            }
+          }
+        }
+      }
 
       return {
         sku: item.sku,
@@ -227,6 +264,7 @@ export function V2Dashboard() {
       lowCount: lowItems.length,
       healthyCount: healthyItems.length,
       totalUnitsOnHold,
+      expiringSoonCount,
       priorityItems,
     };
   }, [inventory]);
@@ -285,7 +323,7 @@ export function V2Dashboard() {
 
         <button
           type="button"
-          onClick={() => fetchDashboardData(true)}
+          onClick={() => fetchDashboardData('manual')}
           disabled={refreshing}
           className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#111111] bg-[#FFFFFF] text-[#111111] text-sm font-semibold hover:bg-[#F7F7F5] active:scale-[0.99] transition disabled:opacity-60 self-start sm:self-auto"
         >
@@ -308,7 +346,7 @@ export function V2Dashboard() {
           </div>
           <button
             type="button"
-            onClick={() => fetchDashboardData(true)}
+            onClick={() => fetchDashboardData('manual')}
             className="min-h-[42px] px-4 rounded-xl bg-[#111111] text-[#FFFFFF] text-sm font-semibold hover:bg-[#2A2A27] transition self-start sm:self-auto"
           >
             Try Again
@@ -430,7 +468,7 @@ export function V2Dashboard() {
       {/* Quick Snapshot Strip */}
       <section
         aria-label="Catalog summary"
-        className="grid grid-cols-3 gap-3"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-3"
       >
         <Link
           href="/v2/stock?filter=all"
@@ -463,6 +501,23 @@ export function V2Dashboard() {
             Combos
           </span>
           <span className="v2-num text-xl font-extrabold text-[#111111]">{summary.totalCombos}</span>
+        </Link>
+
+        <Link
+          href="/v2/stock"
+          className={`rounded-2xl border p-3.5 transition flex flex-col gap-1 ${
+            summary.expiringSoonCount > 0
+              ? 'border-[#FCC522] bg-[#FFF8DF] hover:border-[#111111]'
+              : 'border-[#E5E5E0] bg-[#F7F7F5] hover:border-[#111111]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#55554F]">
+            <CalendarClock className="w-3.5 h-3.5" />
+            Expiring ≤ 90d
+          </span>
+          <span className="v2-num text-xl font-extrabold text-[#111111]">
+            {summary.expiringSoonCount}
+          </span>
         </Link>
       </section>
 

@@ -9,6 +9,7 @@ import {
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Download,
   Eye,
   FilePlus2,
@@ -23,6 +24,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import V2SignaturePad from '@/components/v2/V2SignaturePad';
@@ -32,6 +34,7 @@ import { trimAndSharpenSignature } from '@/lib/v2/signatureImage';
 import { evaluateCountVariance } from '@/lib/v2/smartCheck';
 import {
   AnomalyReport,
+  ManualInputUnit,
   StockCountDefaults,
   StockCountItem,
   StockCountSession,
@@ -39,10 +42,14 @@ import {
   StockCountStatus,
 } from '@/types/stockCount';
 import {
+  buildWhatsAppSummaryMessage,
   formatAuditDateDisplay,
   formatQty,
   getPdfFilename,
+  getStripsPerSku,
   getTodayDateGMT8,
+  normalizeManualCount,
+  roundQty,
 } from '@/lib/utils/stockCount';
 import { generateStockCountPdf } from '@/lib/pdf/stockCountPdf';
 
@@ -161,6 +168,10 @@ export function V2StockCount() {
   const [step, setStep] = useState<CountStep>('items');
   const [showGuide, setShowGuide] = useState(false);
   const [confirmApproveOpen, setConfirmApproveOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; label: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [copiedId, setCopiedId] = useState<number | 'active' | null>(null);
+  const [hydratedUrl, setHydratedUrl] = useState(false);
 
   // List state
   const [sessions, setSessions] = useState<StockCountSession[]>([]);
@@ -230,27 +241,60 @@ export function V2StockCount() {
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; message: string } | null>(null);
 
   const isLocked = sessionStatus === 'approved';
+  const currentUserId = authSession?.user?.id ? Number(authSession.user.id) : null;
 
-  const loadSessions = useCallback(async () => {
-    setLoadingList(true);
-    setListError(null);
+  const canDeleteSession = useCallback(
+    (s: Pick<StockCountSession, 'status' | 'createdBy'>) => {
+      if (s.status === 'approved') return false;
+      if (canApprove) return true;
+      return s.status === 'draft' && currentUserId !== null && s.createdBy === currentUserId;
+    },
+    [canApprove, currentUserId]
+  );
+
+  const syncUrlState = useCallback((mode: ViewMode, sessionId: number | null) => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('scView', mode);
+    if (mode === 'count' && sessionId) {
+      url.searchParams.set('scSession', String(sessionId));
+    } else {
+      url.searchParams.delete('scSession');
+    }
+    window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+  }, []);
+
+  const loadSessions = useCallback(async (silent = false) => {
+    if (!silent) setLoadingList(true);
+    if (!silent) setListError(null);
     try {
-      const res = await fetch('/api/stock-count/sessions?limit=30', { cache: 'no-store' });
+      const res = await fetchWithRole('/api/stock-count/sessions?limit=30', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Could not load stock count records.');
       }
       setSessions(Array.isArray(data.sessions) ? data.sessions : []);
     } catch (err) {
-      setListError(err instanceof Error ? err.message : 'Could not load stock count records.');
+      if (!silent) {
+        setListError(err instanceof Error ? err.message : 'Could not load stock count records.');
+      }
     } finally {
-      setLoadingList(false);
+      if (!silent) setLoadingList(false);
     }
   }, []);
 
   useEffect(() => {
-    loadSessions();
+    loadSessions(false);
   }, [loadSessions]);
+
+  // Silent auto-refresh every 30s on the sessions list
+  useEffect(() => {
+    if (viewMode !== 'list') return;
+    const timer = window.setInterval(() => {
+      loadSessions(true);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [viewMode, loadSessions]);
 
   const loadSnapshotForDate = useCallback(async (dateStr: string) => {
     setLoadingCount(true);
@@ -352,10 +396,11 @@ export function V2StockCount() {
     setNotice(null);
     setStep('setup');
     setViewMode('count');
+    syncUrlState('count', null);
     await Promise.all([loadSnapshotForDate(today), loadAndApplyDefaults({ showFeedback: false })]);
   };
 
-  const handleOpenSession = async (id: number) => {
+  const handleOpenSession = useCallback(async (id: number) => {
     setLoadingCount(true);
     setNotice(null);
     setSearchQuery('');
@@ -363,6 +408,7 @@ export function V2StockCount() {
     setConfirmApproveOpen(false);
     setViewMode('count');
     setStep('items');
+    syncUrlState('count', id);
     try {
       const res = await fetchWithRole(`/api/stock-count/sessions/${id}`, { cache: 'no-store' });
       const data = await res.json();
@@ -406,31 +452,48 @@ export function V2StockCount() {
         message: err instanceof Error ? err.message : 'Could not open record.',
       });
       setViewMode('list');
+      syncUrlState('list', null);
     } finally {
       setLoadingCount(false);
     }
-  };
+  }, [syncUrlState, today]);
 
-  const updateItemCount = (sku: string, nextValue: number | null) => {
+  // Restore active session from URL query (?scView=count&scSession=<id>) on refresh
+  useEffect(() => {
+    if (hydratedUrl || typeof window === 'undefined') return;
+    setHydratedUrl(true);
+    const params = new URLSearchParams(window.location.search);
+    const scView = params.get('scView');
+    const scSession = params.get('scSession');
+    if (scView === 'count' && scSession && /^\d+$/.test(scSession)) {
+      handleOpenSession(Number(scSession));
+    }
+  }, [hydratedUrl, handleOpenSession]);
+
+  const updateItemCount = (
+    sku: string,
+    nextRawValue: number | null,
+    overrideUnit?: ManualInputUnit
+  ) => {
     if (isLocked) return;
     setItems((prev) =>
       prev.map((item) => {
         if (item.sku !== sku) return item;
-        if (nextValue === null || !Number.isFinite(nextValue)) {
-          return {
-            ...item,
-            manualQuantity: null,
-            manualRawCount: null,
-            difference: null,
-          };
-        }
-        const safeQty = Math.max(0, Math.round(nextValue));
+        const unit: ManualInputUnit = overrideUnit ?? (item.manualInputUnit === 'strips' ? 'strips' : 'sku');
+        const normalized = normalizeManualCount({
+          sku: item.sku,
+          inputUnit: unit,
+          rawCount: nextRawValue,
+        });
         return {
           ...item,
-          manualQuantity: safeQty,
-          manualRawCount: safeQty,
-          manualInputUnit: 'sku',
-          difference: safeQty - item.systemQuantity,
+          manualInputUnit: normalized.manualInputUnit,
+          manualRawCount: normalized.manualRawCount,
+          manualQuantity: normalized.manualQuantity,
+          difference:
+            normalized.manualQuantity !== null
+              ? roundQty(normalized.manualQuantity - item.systemQuantity)
+              : null,
         };
       })
     );
@@ -440,11 +503,135 @@ export function V2StockCount() {
     if (isLocked) return;
     const current = items.find((i) => i.sku === sku);
     if (!current) return;
+    const unit: ManualInputUnit = current.manualInputUnit === 'strips' ? 'strips' : 'sku';
+    const stripsPerSku = getStripsPerSku(current.sku);
     const base =
-      current.manualQuantity === null || current.manualQuantity === undefined
-        ? Math.max(0, current.systemQuantity)
-        : current.manualQuantity;
-    updateItemCount(sku, Math.max(0, base + delta));
+      current.manualRawCount !== null && current.manualRawCount !== undefined
+        ? current.manualRawCount
+        : current.manualQuantity !== null && current.manualQuantity !== undefined
+        ? current.manualQuantity
+        : unit === 'strips' && stripsPerSku
+        ? Math.max(0, current.systemQuantity * stripsPerSku)
+        : Math.max(0, current.systemQuantity);
+    updateItemCount(sku, Math.max(0, base + delta), unit);
+  };
+
+  const handleMarkAllReviewed = () => {
+    if (isLocked) return;
+    let updatedCount = 0;
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.manualQuantity !== null && item.manualQuantity !== undefined) {
+          return item;
+        }
+        updatedCount += 1;
+        const safeQty = Math.max(0, roundQty(item.systemQuantity));
+        return {
+          ...item,
+          manualInputUnit: 'sku',
+          manualRawCount: safeQty,
+          manualQuantity: safeQty,
+          difference: roundQty(safeQty - item.systemQuantity),
+        };
+      })
+    );
+    setNotice({
+      type: 'info',
+      message:
+        updatedCount > 0
+          ? `Marked ${updatedCount} uncounted item(s) as matching the system. Your existing entries were kept.`
+          : 'All items already have a count entered.',
+    });
+  };
+
+  const handleConfirmDeleteSession = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setNotice(null);
+    setListError(null);
+    try {
+      const res = await fetchWithRole(`/api/stock-count/sessions/${deleteTarget.id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not delete this stock count.');
+      }
+      const deletedId = deleteTarget.id;
+      setDeleteTarget(null);
+      if (activeSessionId === deletedId) {
+        setActiveSessionId(null);
+        setViewMode('list');
+        syncUrlState('list', null);
+      }
+      await loadSessions(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not delete this stock count.';
+      if (viewMode === 'list') setListError(msg);
+      else setNotice({ type: 'error', message: msg });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const copySummaryText = async (
+    key: number | 'active',
+    summarySession: Pick<
+      StockCountSession,
+      | 'docNo'
+      | 'auditDate'
+      | 'auditorName'
+      | 'location'
+      | 'copyNo'
+      | 'status'
+      | 'checkedByName'
+      | 'verifiedByName'
+    >,
+    summaryItems: StockCountItem[]
+  ) => {
+    try {
+      const text = buildWhatsAppSummaryMessage(summarySession, summaryItems);
+      await navigator.clipboard.writeText(text);
+      setCopiedId(key);
+      window.setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 2500);
+    } catch {
+      const msg = 'Could not copy summary to clipboard.';
+      if (viewMode === 'list') setListError(msg);
+      else setNotice({ type: 'error', message: msg });
+    }
+  };
+
+  const handleCopyActiveWhatsApp = () => {
+    copySummaryText(
+      'active',
+      {
+        docNo: 'HIM-FRM-OP-003',
+        auditDate,
+        auditorName,
+        location,
+        copyNo,
+        status: sessionStatus,
+        checkedByName: checkedByName || auditorName,
+        verifiedByName,
+      },
+      items
+    );
+  };
+
+  const handleCopySessionWhatsApp = async (sessionId: number) => {
+    try {
+      const res = await fetchWithRole(`/api/stock-count/sessions/${sessionId}`, {
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.session) {
+        throw new Error(data.error || 'Could not load this record.');
+      }
+      const s: StockCountSession = data.session;
+      await copySummaryText(sessionId, s, Array.isArray(s.items) ? s.items : []);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : 'Could not copy summary.');
+    }
   };
 
   const updateItemReason = (
@@ -648,6 +835,7 @@ export function V2StockCount() {
       const saved: StockCountSession = data.session;
       setActiveSessionId(saved.id);
       setSessionStatus(saved.status);
+      syncUrlState('count', saved.id);
       if (saved.verifiedByDate) setVerifiedByDate(saved.verifiedByDate);
       setNotice({
         type: 'info',
@@ -801,7 +989,7 @@ export function V2StockCount() {
             </button>
             <button
               type="button"
-              onClick={loadSessions}
+              onClick={() => loadSessions(false)}
               disabled={loadingList}
               className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-[#111111] hover:border-[#111111] transition disabled:opacity-60"
               aria-label="Refresh stock count list"
@@ -926,6 +1114,19 @@ export function V2StockCount() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleCopySessionWhatsApp(s.id)}
+                      className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-[#111111] hover:border-[#111111] transition"
+                      aria-label="Copy WhatsApp summary"
+                      title="Copy WhatsApp summary"
+                    >
+                      {copiedId === s.id ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#8A6500]" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDownloadSessionPdf(s.id)}
                       disabled={exportingPdfId === s.id}
                       className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 rounded-xl border border-[#111111] bg-[#FFFFFF] text-[#111111] hover:bg-[#F7F7F5] transition disabled:opacity-60"
@@ -937,6 +1138,22 @@ export function V2StockCount() {
                         <Download className="w-4 h-4" />
                       )}
                     </button>
+                    {canDeleteSession(s) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteTarget({
+                            id: s.id,
+                            label: `${formatAuditDateDisplay(s.auditDate)} (${s.location || 'Count'})`,
+                          })
+                        }
+                        className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] text-[#111111] hover:border-[#111111] transition"
+                        aria-label="Delete draft"
+                        title="Delete count"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    ) : null}
                   </div>
                 </article>
               ))}
@@ -981,6 +1198,19 @@ export function V2StockCount() {
                           <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
+                              onClick={() => handleCopySessionWhatsApp(s.id)}
+                              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-[#E5E5E0] bg-[#FFFFFF] text-xs font-semibold text-[#111111] hover:border-[#111111] transition"
+                              title="Copy WhatsApp summary"
+                            >
+                              {copiedId === s.id ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#8A6500]" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{copiedId === s.id ? 'Copied' : 'Copy'}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleDownloadSessionPdf(s.id)}
                               disabled={exportingPdfId === s.id}
                               className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-[#E5E5E0] bg-[#FFFFFF] text-xs font-semibold text-[#111111] hover:border-[#111111] transition disabled:opacity-60"
@@ -992,6 +1222,22 @@ export function V2StockCount() {
                               )}
                               <span>PDF</span>
                             </button>
+                            {canDeleteSession(s) ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteTarget({
+                                    id: s.id,
+                                    label: `${formatAuditDateDisplay(s.auditDate)} (${s.location || 'Count'})`,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] text-[#111111] hover:border-[#111111] transition"
+                                aria-label="Delete draft"
+                                title="Delete count"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               onClick={() => handleOpenSession(s.id)}
@@ -1019,6 +1265,15 @@ export function V2StockCount() {
         />
 
         {showGuide ? <QuickGuideModal onClose={() => setShowGuide(false)} /> : null}
+
+        {deleteTarget ? (
+          <DeleteConfirmModal
+            label={deleteTarget.label}
+            deleting={deleting}
+            onCancel={() => setDeleteTarget(null)}
+            onConfirm={handleConfirmDeleteSession}
+          />
+        ) : null}
       </div>
     );
   }
@@ -1034,6 +1289,7 @@ export function V2StockCount() {
             onClick={() => {
               setNotice(null);
               setViewMode('list');
+              syncUrlState('list', null);
             }}
             className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-[#111111] hover:border-[#111111] transition"
             aria-label="Back to stock count list"
@@ -1274,10 +1530,10 @@ export function V2StockCount() {
         <section className="space-y-4">
           {/* Progress Strip */}
           <div className="rounded-2xl border border-[#E5E5E0] bg-[#F7F7F5] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <span className="font-bold text-[#111111] v2-num">
-              {stats.counted} of {stats.total} counted
-            </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-[#111111] v2-num">
+                {stats.counted} of {stats.total} counted
+              </span>
               {stats.major > 0 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2.5 py-0.5 text-[11px] font-bold text-[#FCC522] v2-num">
                   {stats.major} major diff
@@ -1289,6 +1545,16 @@ export function V2StockCount() {
                 </span>
               ) : null}
             </div>
+            {!isLocked && stats.uncounted > 0 ? (
+              <button
+                type="button"
+                onClick={handleMarkAllReviewed}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl border border-[#111111] bg-[#FFFFFF] text-xs font-bold text-[#111111] hover:bg-[#FCC522] transition whitespace-nowrap"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Mark All Reviewed ({stats.uncounted})</span>
+              </button>
+            ) : null}
           </div>
 
           {/* Search & Filters */}
@@ -1398,6 +1664,42 @@ export function V2StockCount() {
                       <VarianceBadge variance={variance} />
                     </div>
 
+                    {/* Optional Unit Input Selector for Strip-Convertible SKUs */}
+                    {getStripsPerSku(item.sku) ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E5E0]">
+                        <span className="text-[11px] font-semibold text-[#55554F]">
+                          Count unit ({getStripsPerSku(item.sku)} strips = 1 SKU)
+                        </span>
+                        <div className="inline-flex rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] p-0.5">
+                          {(['sku', 'strips'] as ManualInputUnit[]).map((unitOpt) => {
+                            const activeUnit =
+                              (item.manualInputUnit === 'strips' ? 'strips' : 'sku') === unitOpt;
+                            return (
+                              <button
+                                key={unitOpt}
+                                type="button"
+                                disabled={isLocked}
+                                onClick={() =>
+                                  updateItemCount(
+                                    item.sku,
+                                    item.manualRawCount ?? item.manualQuantity,
+                                    unitOpt
+                                  )
+                                }
+                                className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-bold uppercase transition ${
+                                  activeUnit
+                                    ? 'bg-[#111111] text-[#FCC522]'
+                                    : 'text-[#111111]'
+                                }`}
+                              >
+                                {unitOpt === 'sku' ? 'SKU Units' : 'Strips'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
                     {/* Thumb-Friendly Counter */}
                     <div className="flex items-center gap-2 pt-2 border-t border-[#E5E5E0]">
                       <button
@@ -1412,16 +1714,25 @@ export function V2StockCount() {
 
                       <input
                         type="number"
-                        inputMode="numeric"
+                        inputMode="decimal"
+                        step={item.manualInputUnit !== 'strips' && getStripsPerSku(item.sku) ? '0.5' : '1'}
                         min={0}
                         disabled={isLocked}
-                        value={item.manualQuantity === null ? '' : String(item.manualQuantity)}
+                        value={
+                          item.manualRawCount !== null && item.manualRawCount !== undefined
+                            ? String(item.manualRawCount)
+                            : item.manualQuantity === null
+                            ? ''
+                            : String(item.manualQuantity)
+                        }
                         onChange={(e) => {
                           const raw = e.target.value;
                           if (raw === '') updateItemCount(item.sku, null);
                           else updateItemCount(item.sku, Number(raw));
                         }}
-                        placeholder="Enter count"
+                        placeholder={
+                          item.manualInputUnit === 'strips' ? 'Enter strips' : 'Enter count'
+                        }
                         aria-label={`Physical count for ${item.skuName}`}
                         className="flex-1 min-w-0 min-h-[48px] px-3 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] text-center text-lg font-extrabold text-[#111111] v2-num focus:border-[#111111] focus:bg-[#FFFFFF] focus:outline-none disabled:opacity-60"
                       />
@@ -1436,6 +1747,14 @@ export function V2StockCount() {
                         <Plus className="w-5 h-5" />
                       </button>
                     </div>
+                    {item.manualInputUnit === 'strips' &&
+                    getStripsPerSku(item.sku) &&
+                    item.manualQuantity !== null ? (
+                      <p className="text-[11px] font-semibold text-[#8A6500] v2-num text-center">
+                        = {formatQty(item.manualQuantity)} SKU unit(s) (
+                        {formatQty(item.manualRawCount)} strips ÷ {getStripsPerSku(item.sku)})
+                      </p>
+                    ) : null}
 
                     {/* Quick match button when uncounted */}
                     {!isLocked && item.manualQuantity === null ? (
@@ -1824,7 +2143,38 @@ export function V2StockCount() {
           ) : null}
 
           {/* Actions */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-end gap-2.5">
+            {activeSessionId && canDeleteSession({ status: sessionStatus, createdBy: currentUserId }) ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setDeleteTarget({
+                    id: activeSessionId,
+                    label: `Count #${activeSessionId} (${formatAuditDateDisplay(auditDate)})`,
+                  })
+                }
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] text-sm font-semibold text-[#111111] hover:border-[#111111] transition disabled:opacity-60"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Delete Draft</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={handleCopyActiveWhatsApp}
+              disabled={items.length === 0}
+              className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm font-semibold text-[#111111] hover:border-[#111111] transition disabled:opacity-60"
+            >
+              {copiedId === 'active' ? (
+                <CheckCircle2 className="w-4 h-4 text-[#8A6500]" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>{copiedId === 'active' ? 'Copied Summary!' : 'Copy WhatsApp Summary'}</span>
+            </button>
+
             <button
               type="button"
               onClick={handleDownloadActivePdf}
@@ -1889,6 +2239,74 @@ export function V2StockCount() {
       />
 
       {showGuide ? <QuickGuideModal onClose={() => setShowGuide(false)} /> : null}
+
+      {deleteTarget ? (
+        <DeleteConfirmModal
+          label={deleteTarget.label}
+          deleting={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={handleConfirmDeleteSession}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function DeleteConfirmModal({
+  label,
+  deleting,
+  onCancel,
+  onConfirm,
+}: {
+  label: string;
+  deleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111111]/60 p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Delete stock count confirmation"
+      onClick={deleting ? undefined : onCancel}
+    >
+      <div
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-[#111111] bg-[#FFFFFF] p-5 sm:p-6 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start gap-3">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#111111] text-[#FCC522]">
+            <Trash2 className="w-5 h-5" />
+          </span>
+          <div>
+            <h2 className="text-lg font-extrabold text-[#111111]">Delete this stock count?</h2>
+            <p className="mt-1 text-sm text-[#55554F]">
+              <strong className="text-[#111111]">{label}</strong> will be removed permanently. Approved counts can never be deleted.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={onCancel}
+            className="min-h-[44px] px-4 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm font-semibold text-[#111111] hover:border-[#111111] disabled:opacity-50"
+          >
+            Go Back
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={onConfirm}
+            className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#111111] text-[#FCC522] text-sm font-bold hover:bg-[#2A2A27] disabled:opacity-60"
+          >
+            {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            <span>Yes, Delete</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

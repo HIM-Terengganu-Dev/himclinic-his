@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Clock,
+  Download,
   Layers,
   RefreshCw,
   Search,
@@ -11,6 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { fetchWithRole } from '@/lib/utils/fetchWithRole';
+import { readUrlParam, updateUrlParams } from '@/lib/utils/urlState';
+
+type LogTab = 'manual' | 'orders' | 'sync';
 
 interface ActivityLogRow {
   id: number;
@@ -65,13 +69,15 @@ const ACTION_LABELS: Record<string, string> = {
   refund_return: 'Return / Refund',
 };
 
-const FILTER_OPTIONS = [
-  { value: '', label: 'All Actions' },
-  { value: 'procurement_update', label: 'Restock' },
-  { value: 'stock_count_created', label: 'Stock Counts' },
-  { value: 'sku_updated', label: 'Item Updates' },
-  { value: 'user_updated', label: 'User Changes' },
-];
+const ORDER_ACTIONS = new Set([
+  'order_processing',
+  'order_pending_consult',
+  'order_pending_review',
+  'order_nv_pending_pickup',
+  'order_cancelled',
+  'order_refunded',
+  'order_resolved_manual',
+]);
 
 function formatDateTime(raw: string): string {
   const d = new Date(raw);
@@ -98,19 +104,24 @@ function parseDetailsObj(details: ActivityLogRow['details']): Record<string, any
 
 function getOrderIdFromActivity(row: ActivityLogRow): number | null {
   const obj = parseDetailsObj(row.details);
-  const candidate = obj?.orderId ?? obj?.order_id ?? (row.entity_type === 'order' ? row.entity_id : null);
+  const candidate =
+    obj?.orderId ?? obj?.order_id ?? (row.entity_type === 'order' ? row.entity_id : null);
   const num = Number(candidate);
   return Number.isInteger(num) && num > 0 ? num : null;
 }
 
+function isOrderActivityRow(row: ActivityLogRow): boolean {
+  if (ORDER_ACTIONS.has(row.action)) return true;
+  if (row.action.startsWith('order_')) return true;
+  if (row.entity_type === 'order') return true;
+  return getOrderIdFromActivity(row) !== null && row.action !== 'refund_return';
+}
+
 function summarizeDetails(details: ActivityLogRow['details']): string {
   if (!details) return '—';
-  if (typeof details === 'string') {
-    const parsed = parseDetailsObj(details);
-    if (!parsed) return details;
-    details = parsed;
-  }
-  const obj = details as Record<string, any>;
+  const obj = parseDetailsObj(details);
+  if (!obj) return String(details);
+
   const parts: string[] = [];
   if (obj.sku) parts.push(`SKU ${String(obj.sku).toUpperCase()}`);
   if (obj.name) parts.push(String(obj.name));
@@ -120,6 +131,8 @@ function summarizeDetails(details: ActivityLogRow['details']): string {
   if (obj.before !== undefined && obj.after !== undefined && typeof obj.before !== 'object') {
     parts.push(`${obj.before} → ${obj.after}`);
   }
+  if (obj.batchId) parts.push(`Batch: ${String(obj.batchId)}`);
+  if (obj.expiredDate) parts.push(`Exp: ${String(obj.expiredDate)}`);
   if (obj.email) parts.push(String(obj.email));
   if (obj.role) parts.push(`Role: ${String(obj.role)}`);
   if (obj.auditDate) parts.push(`Date: ${obj.auditDate}`);
@@ -129,10 +142,19 @@ function summarizeDetails(details: ActivityLogRow['details']): string {
   return parts.length > 0 ? parts.join(' · ') : 'Saved';
 }
 
-export function V2ActivityLog() {
-  const [activeTab, setActiveTab] = useState<'activity' | 'sync'>('activity');
+function csvEscape(val: unknown): string {
+  const s = String(val ?? '');
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
 
-  // Activity Log state
+export function V2ActivityLog() {
+  const [activeTab, setActiveTabState] = useState<LogTab>('manual');
+  const [urlHydrated, setUrlHydrated] = useState(false);
+
+  // Activity Log state (shared for Manual Changes & Orders tabs)
   const [logs, setLogs] = useState<ActivityLogRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -140,10 +162,11 @@ export function V2ActivityLog() {
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
 
-  const [typeFilter, setTypeFilter] = useState('');
   const [skuSearch, setSkuSearch] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [offset, setOffset] = useState(0);
-  const limit = 20;
+  const limit = 30;
 
   // Sync Logs state
   const [syncLogs, setSyncLogs] = useState<SyncLogRow[]>([]);
@@ -161,6 +184,27 @@ export function V2ActivityLog() {
   const [breakdownLoading, setBreakdownLoading] = useState(false);
   const [breakdownError, setBreakdownError] = useState<string | null>(null);
 
+  // Hydrate URL params once on mount
+  useEffect(() => {
+    const t = readUrlParam('logTab');
+    if (t === 'manual' || t === 'orders' || t === 'sync') {
+      setActiveTabState(t);
+    }
+    const q = readUrlParam('q');
+    if (q) {
+      setSkuSearch(q);
+      setSyncSearch(q);
+    }
+    setUrlHydrated(true);
+  }, []);
+
+  const setActiveTab = (tab: LogTab) => {
+    setActiveTabState(tab);
+    setOffset(0);
+    setSyncOffset(0);
+    updateUrlParams({ logTab: tab }, 'replace');
+  };
+
   const loadLogs = useCallback(
     async (isManual = false, nextOffset = offset) => {
       if (isManual) setRefreshing(true);
@@ -172,8 +216,9 @@ export function V2ActivityLog() {
         const params = new URLSearchParams();
         params.set('limit', String(limit));
         params.set('offset', String(nextOffset));
-        if (typeFilter) params.set('type', typeFilter);
         if (skuSearch.trim()) params.set('sku', skuSearch.trim());
+        if (dateFrom) params.set('dateFrom', dateFrom);
+        if (dateTo) params.set('dateTo', dateTo);
 
         const res = await fetchWithRole(`/api/activity-logs?${params.toString()}`);
         if (res.status === 403 || res.status === 401) {
@@ -194,7 +239,7 @@ export function V2ActivityLog() {
         setRefreshing(false);
       }
     },
-    [offset, typeFilter, skuSearch]
+    [offset, skuSearch, dateFrom, dateTo]
   );
 
   const loadSyncLogs = useCallback(
@@ -213,6 +258,8 @@ export function V2ActivityLog() {
           if (/^\d+$/.test(q)) params.set('orderId', q);
           else params.set('sku', q);
         }
+        if (dateFrom) params.set('dateFrom', dateFrom);
+        if (dateTo) params.set('dateTo', dateTo);
 
         const res = await fetchWithRole(`/api/webhook-logs?${params.toString()}`);
         if (res.status === 403 || res.status === 401) {
@@ -233,16 +280,21 @@ export function V2ActivityLog() {
         setRefreshing(false);
       }
     },
-    [syncOffset, syncSearch]
+    [syncOffset, syncSearch, dateFrom, dateTo]
   );
 
   useEffect(() => {
-    if (activeTab === 'activity') loadLogs(false, offset);
-  }, [activeTab, loadLogs, offset]);
-
-  useEffect(() => {
+    if (!urlHydrated) return;
     if (activeTab === 'sync') loadSyncLogs(false, syncOffset);
-  }, [activeTab, loadSyncLogs, syncOffset]);
+    else loadLogs(false, offset);
+  }, [urlHydrated, activeTab, loadLogs, loadSyncLogs, offset, syncOffset]);
+
+  const displayedLogs = useMemo(() => {
+    return logs.filter((row) => {
+      const isOrder = isOrderActivityRow(row);
+      return activeTab === 'orders' ? isOrder : !isOrder;
+    });
+  }, [logs, activeTab]);
 
   const filteredSyncLogs = useMemo(() => {
     if (syncStatusFilter === 'failed') return syncLogs.filter((r) => r.success === false);
@@ -271,6 +323,55 @@ export function V2ActivityLog() {
     }
   };
 
+  const handleExportCsv = () => {
+    if (activeTab === 'sync') {
+      const headers = ['When', 'Event', 'Order ID', 'SKU', 'Status', 'Error'];
+      const rows = filteredSyncLogs.map((r) =>
+        [
+          formatDateTime(r.created_at),
+          r.webhook_event || r.webhook_type || '',
+          r.order_id ?? '',
+          r.entity_sku ?? '',
+          r.success === false ? 'Failed' : 'Success',
+          r.error_message ?? '',
+        ]
+          .map(csvEscape)
+          .join(',')
+      );
+      const blob = new Blob([[headers.join(','), ...rows].join('\n')], {
+        type: 'text/csv;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `him-clinic-sync-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
+    const headers = ['When', 'Who', 'Change', 'Details'];
+    const rows = displayedLogs.map((r) =>
+      [
+        formatDateTime(r.created_at),
+        r.user_name || r.user_email || 'System',
+        ACTION_LABELS[r.action] || r.action.replace(/_/g, ' '),
+        summarizeDetails(r.details),
+      ]
+        .map(csvEscape)
+        .join(',')
+    );
+    const blob = new Blob([[headers.join(','), ...rows].join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `him-clinic-activity-${activeTab}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -283,50 +384,131 @@ export function V2ActivityLog() {
             Activity &amp; Sync Logs
           </h1>
           <p className="mt-1 text-sm text-[#55554F]">
-            See who changed stock, check WooCommerce order syncs, and view combo breakdowns.
+            Track manual updates, order stock changes, WooCommerce syncs, and combo breakdowns.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            activeTab === 'activity' ? loadLogs(true, offset) : loadSyncLogs(true, syncOffset)
-          }
-          disabled={refreshing || loading || syncLoading}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#111111] bg-[#FFFFFF] text-sm font-semibold text-[#111111] hover:bg-[#F7F7F5] transition disabled:opacity-60 self-start sm:self-auto"
-        >
-          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-          <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={activeTab === 'sync' ? filteredSyncLogs.length === 0 : displayedLogs.length === 0}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm font-semibold text-[#111111] hover:border-[#111111] transition disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              activeTab === 'sync' ? loadSyncLogs(true, syncOffset) : loadLogs(true, offset)
+            }
+            disabled={refreshing || loading || syncLoading}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#111111] bg-[#FFFFFF] text-sm font-semibold text-[#111111] hover:bg-[#F7F7F5] transition disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Tabs */}
-      <div className="inline-flex rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-1">
-        <button
-          type="button"
-          onClick={() => setActiveTab('activity')}
-          className={`min-h-[40px] rounded-lg px-4 text-xs font-bold transition ${
-            activeTab === 'activity'
-              ? 'bg-[#111111] text-[#FCC522]'
-              : 'text-[#111111] hover:bg-[#FFFFFF]'
-          }`}
-        >
-          Activity Log
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('sync')}
-          className={`min-h-[40px] rounded-lg px-4 text-xs font-bold transition ${
-            activeTab === 'sync'
-              ? 'bg-[#111111] text-[#FCC522]'
-              : 'text-[#111111] hover:bg-[#FFFFFF]'
-          }`}
-        >
-          Sync Logs
-        </button>
+      {/* 3 Clear Tabs */}
+      <div className="inline-flex flex-wrap rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-1 gap-1">
+        {(
+          [
+            { key: 'manual', label: 'Manual Changes' },
+            { key: 'orders', label: 'Orders' },
+            { key: 'sync', label: 'Sync Logs' },
+          ] as Array<{ key: LogTab; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setActiveTab(tab.key)}
+            className={`min-h-[40px] rounded-lg px-4 text-xs font-bold transition ${
+              activeTab === tab.key
+                ? 'bg-[#111111] text-[#FCC522]'
+                : 'text-[#111111] hover:bg-[#FFFFFF]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
-      {activeTab === 'activity' ? (
+      {/* Shared Date Range Filters */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="relative sm:col-span-2">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#55554F]" />
+          <input
+            type="search"
+            value={activeTab === 'sync' ? syncSearch : skuSearch}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (activeTab === 'sync') {
+                setSyncSearch(val);
+                setSyncOffset(0);
+              } else {
+                setSkuSearch(val);
+                setOffset(0);
+              }
+              updateUrlParams({ q: val || null }, 'replace');
+            }}
+            placeholder={
+              activeTab === 'sync'
+                ? 'Search order ID (e.g. 10341) or SKU...'
+                : 'Filter by SKU code (e.g. him1)...'
+            }
+            className="w-full min-h-[46px] pl-10 pr-10 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm text-[#111111] placeholder:text-[#55554F]/75 focus:border-[#111111] focus:outline-none"
+          />
+          {(activeTab === 'sync' ? syncSearch : skuSearch) ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'sync') {
+                  setSyncSearch('');
+                  setSyncOffset(0);
+                } else {
+                  setSkuSearch('');
+                  setOffset(0);
+                }
+                updateUrlParams({ q: null }, 'replace');
+              }}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#55554F] hover:bg-[#F7F7F5]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : null}
+        </div>
+
+        <input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => {
+            setDateFrom(e.target.value);
+            setOffset(0);
+            setSyncOffset(0);
+          }}
+          aria-label="From date"
+          className="min-h-[46px] px-3 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm text-[#111111] focus:border-[#111111] focus:outline-none"
+        />
+
+        <input
+          type="date"
+          value={dateTo}
+          onChange={(e) => {
+            setDateTo(e.target.value);
+            setOffset(0);
+            setSyncOffset(0);
+          }}
+          aria-label="To date"
+          className="min-h-[46px] px-3 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm text-[#111111] focus:border-[#111111] focus:outline-none"
+        />
+      </div>
+
+      {activeTab !== 'sync' ? (
         forbidden ? (
           <div className="v2-card p-8 text-center space-y-2">
             <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[#111111] text-[#FCC522]">
@@ -339,52 +521,6 @@ export function V2ActivityLog() {
           </div>
         ) : (
           <>
-            {/* Filters */}
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#55554F]" />
-                <input
-                  type="search"
-                  value={skuSearch}
-                  onChange={(e) => {
-                    setSkuSearch(e.target.value);
-                    setOffset(0);
-                  }}
-                  placeholder="Filter by SKU code (e.g. him1)..."
-                  className="w-full min-h-[48px] pl-10 pr-10 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm text-[#111111] placeholder:text-[#55554F]/75 focus:border-[#111111] focus:outline-none"
-                />
-                {skuSearch ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSkuSearch('');
-                      setOffset(0);
-                    }}
-                    aria-label="Clear SKU filter"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#55554F] hover:bg-[#F7F7F5]"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                ) : null}
-              </div>
-
-              <select
-                value={typeFilter}
-                onChange={(e) => {
-                  setTypeFilter(e.target.value);
-                  setOffset(0);
-                }}
-                aria-label="Filter by action"
-                className="min-h-[48px] px-3.5 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm font-semibold text-[#111111] sm:w-48"
-              >
-                {FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             {error ? (
               <div className="rounded-2xl border border-[#111111] bg-[#F7F7F5] p-4 flex items-center justify-between gap-3">
                 <p className="text-sm font-medium text-[#111111]">{error}</p>
@@ -404,18 +540,20 @@ export function V2ActivityLog() {
                   <div key={i} className="v2-card h-20 animate-pulse" />
                 ))}
               </div>
-            ) : logs.length === 0 ? (
+            ) : displayedLogs.length === 0 ? (
               <div className="v2-card p-10 text-center space-y-2">
-                <p className="text-base font-bold text-[#111111]">No matching activity found</p>
+                <p className="text-base font-bold text-[#111111]">
+                  No {activeTab === 'orders' ? 'order' : 'manual change'} records found
+                </p>
                 <p className="text-sm text-[#55554F]">
-                  Try clearing your filter or checking again later.
+                  Try clearing your date or SKU filter.
                 </p>
               </div>
             ) : (
               <>
                 {/* Mobile Cards */}
                 <div className="space-y-3 md:hidden">
-                  {logs.map((row) => {
+                  {displayedLogs.map((row) => {
                     const oid = getOrderIdFromActivity(row);
                     return (
                       <article key={row.id} className="v2-card p-4 space-y-2">
@@ -465,7 +603,7 @@ export function V2ActivityLog() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E5E5E0] text-sm">
-                        {logs.map((row) => {
+                        {displayedLogs.map((row) => {
                           const oid = getOrderIdFromActivity(row);
                           return (
                             <tr key={row.id} className="hover:bg-[#F7F7F5]/70 transition-colors">
@@ -503,7 +641,6 @@ export function V2ActivityLog() {
                   </div>
                 </div>
 
-                {/* Pagination */}
                 {total > limit ? (
                   <div className="flex items-center justify-between gap-3 pt-1">
                     <p className="text-xs text-[#55554F] v2-num">
@@ -545,51 +682,21 @@ export function V2ActivityLog() {
         </div>
       ) : (
         <>
-          {/* Sync Logs Filters */}
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#55554F]" />
-              <input
-                type="search"
-                value={syncSearch}
-                onChange={(e) => {
-                  setSyncSearch(e.target.value);
-                  setSyncOffset(0);
-                }}
-                placeholder="Search order ID (e.g. 10341) or SKU..."
-                className="w-full min-h-[48px] pl-10 pr-10 rounded-xl border border-[#E5E5E0] bg-[#FFFFFF] text-sm text-[#111111] placeholder:text-[#55554F]/75 focus:border-[#111111] focus:outline-none"
-              />
-              {syncSearch ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSyncSearch('');
-                    setSyncOffset(0);
-                  }}
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#55554F] hover:bg-[#F7F7F5]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              ) : null}
-            </div>
-
-            <div className="flex gap-1.5">
-              {(['all', 'failed', 'success'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setSyncStatusFilter(st)}
-                  className={`min-h-[48px] rounded-xl border px-3.5 text-xs font-bold capitalize ${
-                    syncStatusFilter === st
-                      ? 'border-[#111111] bg-[#111111] text-[#FCC522]'
-                      : 'border-[#E5E5E0] bg-[#FFFFFF] text-[#111111]'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
+          <div className="flex gap-1.5">
+            {(['all', 'failed', 'success'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setSyncStatusFilter(st)}
+                className={`min-h-[40px] rounded-full border px-4 text-xs font-bold capitalize ${
+                  syncStatusFilter === st
+                    ? 'border-[#111111] bg-[#111111] text-[#FCC522]'
+                    : 'border-[#E5E5E0] bg-[#FFFFFF] text-[#111111]'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
           </div>
 
           {syncError ? (
@@ -614,11 +721,10 @@ export function V2ActivityLog() {
           ) : filteredSyncLogs.length === 0 ? (
             <div className="v2-card p-10 text-center space-y-2">
               <p className="text-base font-bold text-[#111111]">No sync logs found</p>
-              <p className="text-sm text-[#55554F]">Try another filter or search term.</p>
+              <p className="text-sm text-[#55554F]">Try another filter or date range.</p>
             </div>
           ) : (
             <>
-              {/* Mobile Cards */}
               <div className="space-y-3 md:hidden">
                 {filteredSyncLogs.map((row) => (
                   <article key={row.id} className="v2-card p-4 space-y-2">
@@ -658,7 +764,6 @@ export function V2ActivityLog() {
                 ))}
               </div>
 
-              {/* Desktop Table */}
               <div className="hidden md:block v2-card overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">

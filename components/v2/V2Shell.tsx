@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
@@ -64,6 +64,28 @@ export default function V2Shell({ children }: V2ShellProps) {
   const pathname = usePathname();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
+  const [switchedRole, setSwitchedRole] = useState<string>('');
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem('switchedRole');
+      if (saved === 'dev' || saved === 'admin' || saved === 'user') {
+        setSwitchedRole(saved);
+      }
+    } catch {
+      // sessionStorage unavailable
+    }
+  }, []);
+
+  const handleSwitchRole = (nextRole: 'dev' | 'admin' | 'user') => {
+    try {
+      sessionStorage.setItem('switchedRole', nextRole);
+    } catch {
+      // ignore storage errors
+    }
+    setSwitchedRole(nextRole);
+    window.location.reload();
+  };
 
   if (status === 'loading') {
     return (
@@ -85,7 +107,10 @@ export default function V2Shell({ children }: V2ShellProps) {
 
   const userName = session.user.name || 'Team Member';
   const userEmail = session.user.email || '';
-  const userRole = ROLE_LABELS[session.user.role] || 'Staff';
+  const actualRole = session.user.role || 'user';
+  const isDevUser = actualRole === 'dev';
+  const viewingRole = isDevUser && switchedRole ? switchedRole : actualRole;
+  const userRole = ROLE_LABELS[viewingRole] || 'Staff';
   const userInitials = getInitials(session.user.name, session.user.email);
 
   const isActive = (href: string) => {
@@ -243,6 +268,28 @@ export default function V2Shell({ children }: V2ShellProps) {
                 {userEmail && (
                   <p className="mt-2 truncate text-[11px] text-[#55554F]">{userEmail}</p>
                 )}
+                {isDevUser && (
+                  <div className="mt-2.5 border-t border-[#E5E5E0] pt-2.5">
+                    <label
+                      htmlFor="v2-dev-role-sidebar"
+                      className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#55554F]"
+                    >
+                      Viewing as
+                    </label>
+                    <select
+                      id="v2-dev-role-sidebar"
+                      value={viewingRole}
+                      onChange={(e) =>
+                        handleSwitchRole(e.target.value as 'dev' | 'admin' | 'user')
+                      }
+                      className="min-h-[34px] w-full rounded-lg border border-[#111111] bg-[#FFFFFF] px-2 text-xs font-bold text-[#111111]"
+                    >
+                      <option value="dev">Developer</option>
+                      <option value="admin">Admin</option>
+                      <option value="user">Staff</option>
+                    </select>
+                  </div>
+                )}
               </div>
             )}
 
@@ -385,6 +432,35 @@ export default function V2Shell({ children }: V2ShellProps) {
                   </span>
                 </div>
               </div>
+              {isDevUser && (
+                <div className="mt-3 border-t border-[#E5E5E0] pt-3">
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-[#55554F]">
+                    Viewing as
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { key: 'dev', label: 'Dev' },
+                        { key: 'admin', label: 'Admin' },
+                        { key: 'user', label: 'Staff' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => handleSwitchRole(opt.key)}
+                        className={`min-h-[36px] rounded-lg border text-xs font-bold ${
+                          viewingRole === opt.key
+                            ? 'border-[#111111] bg-[#111111] text-[#FCC522]'
+                            : 'border-[#E5E5E0] bg-[#FFFFFF] text-[#111111]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
